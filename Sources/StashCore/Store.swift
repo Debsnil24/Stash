@@ -85,6 +85,7 @@ public final class Store {
         context.insert(item)
         try context.save()
         try enforceItemCap()
+        try enforceImageBudget()
         return item
     }
 
@@ -133,6 +134,35 @@ public final class Store {
     public func deleteAll() throws {
         let items = try allItems()
         for item in items {
+            if let filename = item.imageFilename {
+                _ = try? imageStore.delete(filename: filename)
+            }
+            context.delete(item)
+        }
+        try context.save()
+    }
+
+    /// Tests set a small budget so they do not have to write 500 MB of PNGs.
+    public var imageBudgetBytesOverride: Int?
+
+    public var effectiveImageBudget: Int {
+        imageBudgetBytesOverride ?? Self.imageBudgetBytes
+    }
+
+    public func totalImageBytes() throws -> Int {
+        try allItems().reduce(0) { $0 + ($1.imageFilename == nil ? 0 : $1.imageByteCount) }
+    }
+
+    /// A second, independent budget. Evicts oldest image rows (and their files) until
+    /// unpinned image bytes fit. Pinned images never count and are never evicted.
+    public func enforceImageBudget() throws {
+        let images = try allItems().filter { $0.imageFilename != nil }
+        var unpinnedBytes = images.filter { !$0.isPinned }.reduce(0) { $0 + $1.imageByteCount }
+        guard unpinnedBytes > effectiveImageBudget else { return }
+
+        for item in images.reversed() where !item.isPinned {   // oldest first
+            guard unpinnedBytes > effectiveImageBudget else { break }
+            unpinnedBytes -= item.imageByteCount
             if let filename = item.imageFilename {
                 _ = try? imageStore.delete(filename: filename)
             }

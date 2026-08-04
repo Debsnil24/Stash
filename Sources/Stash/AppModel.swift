@@ -30,11 +30,7 @@ final class AppModel {
 
     static func live() throws -> AppModel {
         let support = StashPaths.supportDirectory(base: try StashPaths.defaultBaseDirectory())
-        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-
-        let imageStore = try ImageStore(directory: StashPaths.imagesDirectory(in: support))
-        let container = try Store.container(at: StashPaths.storeURL(in: support))
-        let store = Store(container: container, imageStore: imageStore)
+        let (store, outcome) = try StoreBootstrap.open(supportDirectory: support, now: Date())
         let settingsStore = SettingsStore(url: StashPaths.settingsURL(in: support))
 
         let monitor = ClipboardMonitor(
@@ -47,6 +43,16 @@ final class AppModel {
         monitor.onError = { [weak model] error in
             model?.statusMessage = "Could not save clipboard item: \(error.localizedDescription)"
         }
+
+        if case .recovered(let movedTo) = outcome {
+            model.statusMessage = "Your history could not be read and was moved to \(movedTo.lastPathComponent). Starting fresh."
+        }
+
+        let report = try Reconciler.reconcile(store: store)
+        if !report.isClean {
+            model.refresh()
+        }
+
         return model
     }
 

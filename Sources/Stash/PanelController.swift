@@ -56,6 +56,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.titleVisibility = .hidden
         panel.isMovableByWindowBackground = true
         panel.isFloatingPanel = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .utilityWindow

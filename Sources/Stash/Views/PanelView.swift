@@ -19,6 +19,7 @@ struct PanelView: View {
             }
         }
         .background(PanelBackground().ignoresSafeArea())
+        .clipShape(RoundedRectangle(cornerRadius: 16))
         .onAppear {
             searchFocused = true
             model.panel.installKeyMonitor(

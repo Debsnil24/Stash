@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftData
 
@@ -49,5 +50,14 @@ public final class ClipboardItem {
     public var kind: ItemKind {
         get { ItemKind(rawValue: kindRaw) ?? .text }
         set { kindRaw = newValue.rawValue }
+    }
+
+    /// Human-readable app name from the bundle identifier, or nil if not found.
+    public var appName: String? {
+        guard let bundleID = sourceBundleID else { return nil }
+        return NSWorkspace.shared.runningApplications
+            .first { $0.bundleIdentifier == bundleID }?
+            .localizedName
+            ?? bundleID
     }
 }

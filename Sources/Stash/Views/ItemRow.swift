@@ -13,13 +13,20 @@ struct ItemRow: View {
             icon
                 .frame(width: 28, height: 28)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(preview)
                     .lineLimit(2)
                     .font(.body)
-                Text(item.lastCopiedAt, style: .relative)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    if let appName = item.appName {
+                        Text(appName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(item.lastCopiedAt, style: .relative)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer(minLength: 8)

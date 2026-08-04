@@ -7,7 +7,8 @@ struct PanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchField
+            header
+            Divider()
             categoryTabs
             Divider()
             list
@@ -30,7 +31,6 @@ struct PanelView: View {
             )
         }
         .onDisappear { model.panel.uninstallKeyMonitor() }
-        // Live filtering. This replaces the `didSet` observers that @Observable removes.
         .onChange(of: model.searchText) { model.refresh() }
         .onChange(of: model.kindFilter) { model.refresh() }
         .alert(
@@ -47,14 +47,32 @@ struct PanelView: View {
         }
     }
 
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search", text: $model.searchText)
-                .textFieldStyle(.plain)
-                .focused($searchFocused)
+    private var header: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20)
+                TextField("Search", text: $model.searchText)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .font(.body)
+            }
+            .padding(.leading, 12)
+            .padding(.vertical, 8)
+
+            Spacer()
+
+            Button(action: { model.panel.hide(restoringFocus: true) }) {
+                Image(systemName: "xmark")
+                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 22, height: 22)
+                    .background(.thinMaterial, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 10)
         }
-        .padding(10)
     }
 
     private var categoryTabs: some View {
@@ -67,7 +85,7 @@ struct PanelView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .padding(.horizontal, 10)
-        .padding(.bottom, 8)
+        .padding(.vertical, 6)
     }
 
     private var list: some View {

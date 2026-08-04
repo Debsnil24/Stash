@@ -63,13 +63,26 @@ public enum ContentExtractor {
     /// is re-encoded once, so the store only ever holds PNGs.
     @MainActor
     private static func pngData(from pasteboard: PasteboardReading) -> Data? {
+        // PNG — take as-is.
         if let png = pasteboard.data(forType: .png) {
             return png
         }
-        guard let tiff = pasteboard.data(forType: .tiff),
-              let rep = NSBitmapImageRep(data: tiff) else {
-            return nil
+
+        // TIFF — screenshots (⌘⇧4) and most apps put image data here.
+        // NSBitmapImageRep alone can fail on certain TIFF variants, so we also try NSImage.
+        if let tiff = pasteboard.data(forType: .tiff) {
+            if let rep = NSBitmapImageRep(data: tiff),
+               let pngData = rep.representation(using: .png, properties: [:]) {
+                return pngData
+            }
+            if let nsImage = NSImage(data: tiff),
+               let tiffData = nsImage.tiffRepresentation,
+               let rep = NSBitmapImageRep(data: tiffData),
+               let pngData = rep.representation(using: .png, properties: [:]) {
+                return pngData
+            }
         }
-        return rep.representation(using: .png, properties: [:])
+
+        return nil
     }
 }

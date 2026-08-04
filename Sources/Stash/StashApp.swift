@@ -43,11 +43,3 @@ struct StashApp: App {
         }
     }
 }
-
-// Replaced by Views/SettingsView.swift in Task 13.
-struct SettingsView: View {
-    let model: AppModel
-    var body: some View {
-        Text("Settings").padding(40)
-    }
-}

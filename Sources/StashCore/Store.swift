@@ -84,6 +84,7 @@ public final class Store {
         )
         context.insert(item)
         try context.save()
+        try enforceItemCap()
         return item
     }
 
@@ -97,6 +98,60 @@ public final class Store {
 
     /// Persist pending changes made directly on a fetched item (e.g. `isPinned`).
     public func save() throws {
+        try context.save()
+    }
+
+    /// Filtering happens in memory. At a 500-item cap this is instantaneous and
+    /// keeps the search semantics (case/diacritic-insensitive substring) out of the
+    /// predicate language.
+    public func items(matching query: String, kind: ItemKind?) throws -> [ClipboardItem] {
+        var items = try allItems()
+        if let kind {
+            items = items.filter { $0.kind == kind }
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return items }
+        return items.filter {
+            guard let text = $0.text else { return false }
+            return text.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+
+    public func setPinned(_ pinned: Bool, on item: ClipboardItem) throws {
+        item.isPinned = pinned
+        try context.save()
+    }
+
+    public func delete(_ item: ClipboardItem) throws {
+        if let filename = item.imageFilename {
+            _ = try? imageStore.delete(filename: filename)
+        }
+        context.delete(item)
+        try context.save()
+    }
+
+    public func deleteAll() throws {
+        let items = try allItems()
+        for item in items {
+            if let filename = item.imageFilename {
+                _ = try? imageStore.delete(filename: filename)
+            }
+            context.delete(item)
+        }
+        try context.save()
+    }
+
+    /// Keep at most `itemCap` unpinned items, oldest by last-copied evicted first.
+    /// Pinned items do not count toward the cap and are never evicted.
+    public func enforceItemCap() throws {
+        let unpinned = try allItems().filter { !$0.isPinned }
+        guard unpinned.count > Self.itemCap else { return }
+        for item in unpinned.dropFirst(Self.itemCap) {
+            if let filename = item.imageFilename {
+                _ = try? imageStore.delete(filename: filename)
+            }
+            context.delete(item)
+        }
         try context.save()
     }
 }

@@ -139,4 +139,29 @@ final class AppModel {
             panel.show()
         }
     }
+
+    // `@ObservationIgnored` is required: the macro cannot rewrite a `lazy` stored property.
+    @ObservationIgnored private(set) lazy var pasteCoordinator = PasteCoordinator(monitor: monitor, panel: panel)
+
+    /// Set once when Accessibility is denied and the explainer has not been shown yet.
+    var accessibilityExplainer: String?
+
+    func paste(_ item: ClipboardItem) {
+        let outcome = pasteCoordinator.paste(item, imageStore: store.imageStore)
+        refresh()
+
+        guard outcome == .copiedOnly else { return }
+        Paster.promptForTrust()
+        guard !settingsStore.settings.hasShownAccessibilityExplainer else { return }
+
+        accessibilityExplainer = """
+        Stash copied the item to your clipboard — press ⌘V to paste it.
+
+        To have Stash paste for you automatically, grant Accessibility permission in \
+        System Settings › Privacy & Security › Accessibility.
+        """
+        var settings = settingsStore.settings
+        settings.hasShownAccessibilityExplainer = true
+        settingsStore.settings = settings
+    }
 }

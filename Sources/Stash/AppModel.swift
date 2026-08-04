@@ -87,4 +87,56 @@ final class AppModel {
         settingsStore.settings = settings
         monitor.filter = PrivacyFilter(excludedBundleIDs: Set(ids))
     }
+
+    let panel = PanelController()
+    let hotkeyManager = HotkeyManager()
+    /// Non-nil when hotkey registration failed; shown in Settings, never swallowed.
+    var hotkeyError: String?
+
+    var currentShortcut: HotkeyShortcut {
+        HotkeyShortcut(
+            keyCode: settingsStore.settings.hotkeyKeyCode,
+            modifiers: settingsStore.settings.hotkeyModifiers
+        )
+    }
+
+    func registerHotkey() {
+        // `RegisterEventHotKey` returns noErr even when the system or another app already
+        // owns the combination — it only reports a conflict with *this* process. So the
+        // well-known system shortcuts are checked by name first, and the OSStatus branch
+        // still catches genuine registration failures.
+        if let owner = HotkeyShortcut.systemOwner(of: currentShortcut) {
+            hotkeyManager.unregister()
+            hotkeyError = "\(currentShortcut.displayString) is reserved by macOS for \(owner). Pick a different shortcut."
+            return
+        }
+
+        do {
+            try hotkeyManager.register(currentShortcut) { [weak self] in
+                self?.togglePanel()
+            }
+            hotkeyError = nil
+        } catch {
+            hotkeyError = "\(currentShortcut.displayString) could not be registered. \(error.localizedDescription)"
+        }
+    }
+
+    func updateShortcut(_ shortcut: HotkeyShortcut) {
+        var settings = settingsStore.settings
+        settings.hotkeyKeyCode = shortcut.keyCode
+        settings.hotkeyModifiers = shortcut.modifiers
+        settingsStore.settings = settings
+        registerHotkey()
+    }
+
+    func togglePanel() {
+        if panel.isVisible {
+            panel.hide(restoringFocus: true)
+        } else {
+            searchText = ""
+            kindFilter = nil
+            refresh()
+            panel.show()
+        }
+    }
 }

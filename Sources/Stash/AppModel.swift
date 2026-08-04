@@ -61,6 +61,7 @@ final class AppModel {
             items = []
             statusMessage = "Could not read history: \(error.localizedDescription)"
         }
+        selectedIndex = items.isEmpty ? 0 : min(selectedIndex, items.count - 1)
     }
 
     func togglePin(_ item: ClipboardItem) {
@@ -163,5 +164,21 @@ final class AppModel {
         var settings = settingsStore.settings
         settings.hasShownAccessibilityExplainer = true
         settingsStore.settings = settings
+    }
+
+    var selectedIndex = 0
+
+    var selectedItem: ClipboardItem? {
+        items.indices.contains(selectedIndex) ? items[selectedIndex] : nil
+    }
+
+    func moveSelection(by delta: Int) {
+        guard !items.isEmpty else { return }
+        selectedIndex = min(max(selectedIndex + delta, 0), items.count - 1)
+    }
+
+    func pasteSelected() {
+        guard let item = selectedItem else { return }
+        paste(item)
     }
 }

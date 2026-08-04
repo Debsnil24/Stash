@@ -35,10 +35,7 @@ struct StashApp: App {
         do {
             let model = try AppModel.live()
             model.startMonitoring()
-            model.panel.setContent(
-                Text("Panel content arrives in Task 12")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            )
+            model.panel.setContent(PanelView(model: model))
             model.registerHotkey()
             _model = State(initialValue: model)
         } catch {

@@ -38,7 +38,8 @@ struct PanelView: View {
                 onReturn: { model.pasteSelected() },
                 onEscape: { model.escape() },
                 onDelete: { model.deleteSelected() },
-                onNumber: { model.pasteRow(at: $0 - 1) }
+                onNumber: { model.pasteRow(at: $0 - 1) },
+                onSettings: { model.openSettings() }
             )
         }
         .onDisappear { model.panel.uninstallKeyMonitor() }
@@ -91,8 +92,25 @@ struct PanelView: View {
                 .buttonStyle(.plain)
                 .help("Clear search")
             }
+
+            Divider()
+                .frame(height: 16)
+                .padding(.horizontal, 2)
+
+            Button {
+                model.openSettings()
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Settings (⌘,)")
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
         .padding(.vertical, 11)
         .animation(.easeOut(duration: 0.12), value: model.searchText.isEmpty)
     }

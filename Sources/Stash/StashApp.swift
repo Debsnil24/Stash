@@ -29,7 +29,10 @@ struct StashApp: App {
                 }
                 Text("\(model.totalCount) items")
                 Divider()
-                SettingsLink { Text("Settings…") }
+                // Not `SettingsLink`: the panel's gear button cannot use it, and two
+                // routes would mean two different settings windows.
+                Button("Settings…") { model.openSettings() }
+                    .keyboardShortcut(",")
             } else if let launchError {
                 Text(launchError)
             }
@@ -39,13 +42,8 @@ struct StashApp: App {
         }
         .menuBarExtraStyle(.menu)
 
-        Settings {
-            if let model {
-                SettingsView(model: model)
-            } else {
-                Text(launchError ?? "Starting…").padding()
-            }
-        }
+        // No `Settings` scene: `SettingsWindowController` owns the window instead,
+        // so the panel, the menu bar and ⌘, all open the same one.
     }
 
     init() {

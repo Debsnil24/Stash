@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import os
 import StashCore
 
 /// The one object the SwiftUI views read from. Owns the live Store, the monitor and
@@ -167,6 +168,15 @@ final class AppModel {
                 ? "macOS blocked the login item. Enable Stash in System Settings › General › Login Items."
                 : "macOS did not remove the login item. Check System Settings › General › Login Items."
         }
+    }
+
+    @ObservationIgnored private let settingsWindow = SettingsWindowController()
+
+    /// Opens settings from the panel or the menu bar. Both routes land here so there
+    /// is only ever one settings window.
+    func openSettings() {
+        panel.hide(restoringFocus: false)
+        settingsWindow.show(content: SettingsView(model: self))
     }
 
     let updateChecker = UpdateChecker()

@@ -23,10 +23,18 @@ final class PanelController: NSObject, NSWindowDelegate {
                            onReturn: @escaping @MainActor () -> Void,
                            onEscape: @escaping @MainActor () -> Void,
                            onDelete: @escaping @MainActor () -> Void = {},
-                           onNumber: @escaping @MainActor (Int) -> Void = { _ in }) {
+                           onNumber: @escaping @MainActor (Int) -> Void = { _ in },
+                           onSettings: @escaping @MainActor () -> Void = {}) {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard self != nil else { return event }
+
+            // ⌘, matches the standard Settings shortcut. The panel is non-activating,
+            // so the app menu's own ⌘, never reaches it.
+            if event.modifierFlags.contains(.command), Int(event.keyCode) == kVK_ANSI_Comma {
+                onSettings()
+                return nil
+            }
 
             // ⌘1–⌘9 pastes the nth row without leaving the search field.
             if event.modifierFlags.contains(.command),
@@ -151,5 +159,14 @@ final class PanelController: NSObject, NSWindowDelegate {
             x: visible.midX - size.width / 2,
             y: visible.midY - size.height / 2 + visible.height * 0.1
         ))
+    }
+}
+
+extension NSWindow {
+    /// SwiftUI names the `Settings` scene's window with a stable identifier. Matching
+    /// on it is how the panel finds an already-created settings window to raise.
+    var isSettingsWindow: Bool {
+        guard let identifier = identifier?.rawValue else { return false }
+        return identifier.contains("Settings") || identifier.contains("Preferences")
     }
 }

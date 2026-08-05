@@ -44,3 +44,43 @@ import Testing
 
     #expect(SettingsStore(url: url).settings == AppSettings.default)
 }
+
+@MainActor
+@Test func settingsFileFromAnOlderBuildStillLoads() throws {
+    // Swift's synthesised Decodable throws on a missing key even when the property
+    // has a default, so adding a field silently reset every setting — including a
+    // customised hotkey and the exclude list — on the next launch.
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "settings.json")
+
+    let legacy = """
+    {
+      "excludedBundleIDs": ["com.1password.1password"],
+      "hasShownAccessibilityExplainer": true,
+      "hotkeyKeyCode": 35,
+      "hotkeyModifiers": 2304
+    }
+    """
+    try Data(legacy.utf8).write(to: url)
+
+    let store = SettingsStore(url: url)
+
+    // Values the old file had are preserved…
+    #expect(store.settings.hotkeyKeyCode == 35)
+    #expect(store.settings.hotkeyModifiers == 2304)
+    #expect(store.settings.excludedBundleIDs == ["com.1password.1password"])
+    // …and fields it predates fall back to their defaults.
+    #expect(store.settings.historyLimit == 500)
+    #expect(store.settings.checkForUpdatesAutomatically)
+}
+
+@Test func historyLimitIsClampedToItsRange() {
+    var settings = AppSettings()
+    settings.historyLimit = 5
+    #expect(settings.effectiveHistoryLimit == AppSettings.historyLimitRange.lowerBound)
+    settings.historyLimit = 99_999
+    #expect(settings.effectiveHistoryLimit == AppSettings.historyLimitRange.upperBound)
+    settings.historyLimit = 700
+    #expect(settings.effectiveHistoryLimit == 700)
+}

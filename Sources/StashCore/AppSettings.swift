@@ -32,6 +32,35 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// Decoded key by key with `decodeIfPresent`, so a settings file written by an
+    /// older build still loads. Swift's synthesised `Decodable` throws on a missing
+    /// key even when the property has a default value, which meant adding any field
+    /// silently reset *every* setting — hotkey and exclude list included — on the
+    /// next launch.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = AppSettings()
+
+        func value<T: Decodable>(_ key: CodingKeys, _ default: T) throws -> T {
+            try container.decodeIfPresent(T.self, forKey: key) ?? `default`
+        }
+
+        hotkeyKeyCode = try value(.hotkeyKeyCode, fallback.hotkeyKeyCode)
+        hotkeyModifiers = try value(.hotkeyModifiers, fallback.hotkeyModifiers)
+        excludedBundleIDs = try value(.excludedBundleIDs, fallback.excludedBundleIDs)
+        hasShownAccessibilityExplainer = try value(
+            .hasShownAccessibilityExplainer,
+            fallback.hasShownAccessibilityExplainer
+        )
+        historyLimit = try value(.historyLimit, fallback.historyLimit)
+        pasteAsPlainText = try value(.pasteAsPlainText, fallback.pasteAsPlainText)
+        clearHistoryOnQuit = try value(.clearHistoryOnQuit, fallback.clearHistoryOnQuit)
+        checkForUpdatesAutomatically = try value(
+            .checkForUpdatesAutomatically,
+            fallback.checkForUpdatesAutomatically
+        )
+    }
+
     public static let `default` = AppSettings()
 }
 

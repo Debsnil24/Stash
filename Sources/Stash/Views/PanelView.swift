@@ -215,21 +215,7 @@ struct PanelView: View {
                                 model.paste(item)
                             }
                         )
-                        .contextMenu {
-                            if model.selectionCount > 1, model.isSelected(item) {
-                                Button("Paste \(model.selectionCount) items as one block") {
-                                    model.pasteSelected()
-                                }
-                                Button("Delete \(model.selectionCount) items", role: .destructive) {
-                                    model.deleteSelected()
-                                }
-                            } else {
-                                Button("Paste") { model.paste(item) }
-                                Button(item.isPinned ? "Unpin" : "Pin") { model.togglePin(item) }
-                                Divider()
-                                Button("Delete", role: .destructive) { model.delete(item) }
-                            }
-                        }
+                        .contextMenu { contextMenu(for: item, at: index) }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -243,6 +229,36 @@ struct PanelView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: model.items.count)
+    }
+
+    /// The row's context menu, plus the selection move that has to accompany it.
+    ///
+    /// SwiftUI gives no "menu is about to open" hook, but this closure is evaluated at
+    /// exactly that moment, so the selection update rides along — deferred by one turn
+    /// so it is not a state mutation during view building.
+    ///
+    /// The menu is built from what the selection is *about* to be rather than what it
+    /// currently is: right-clicking an unselected row while three others are selected
+    /// must not offer "Paste 3 items" and then act on one.
+    private func contextMenu(for item: ClipboardItem, at index: Int) -> some View {
+        let actsOnSelection = model.selectionCount > 1 && model.isSelected(item)
+        DispatchQueue.main.async { model.selectForContextMenu(at: index) }
+
+        return Group {
+            if actsOnSelection {
+                Button("Paste \(model.selectionCount) items as one block") {
+                    model.pasteSelected()
+                }
+                Button("Delete \(model.selectionCount) items", role: .destructive) {
+                    model.deleteSelected()
+                }
+            } else {
+                Button("Paste") { model.paste(item) }
+                Button(item.isPinned ? "Unpin" : "Pin") { model.togglePin(item) }
+                Divider()
+                Button("Delete", role: .destructive) { model.delete(item) }
+            }
+        }
     }
 
     private var emptyState: some View {

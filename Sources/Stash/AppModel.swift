@@ -344,6 +344,19 @@ final class AppModel {
         selectedIDs = ids
     }
 
+    /// Right-click. Selects the row unless it is already part of the selection, which
+    /// is how every macOS list behaves: the menu acts on what you clicked, and the
+    /// highlight has to agree with it. Right-clicking inside a multi-selection leaves
+    /// that selection alone so the menu can act on all of it.
+    func selectForContextMenu(at index: Int) {
+        guard items.indices.contains(index) else { return }
+        guard !isSelected(items[index]) else {
+            selectedIndex = index
+            return
+        }
+        selectOnly(at: index)
+    }
+
     /// ⇧-click and ⇧-arrow: everything between the anchor and this row.
     func extendSelection(to index: Int) {
         guard items.indices.contains(index), items.indices.contains(selectedIndex) else { return }

@@ -142,7 +142,10 @@ scripts/release.sh 1.0.1
 
 Stamps the version, runs the tests, builds the app, packages a DMG in `dist/`, and
 notarises it if a Developer ID identity plus a `stash-notary` keychain profile exist.
-It prints the git and `gh release` commands to finish the job.
+It also extracts that version's section from [`CHANGELOG.md`](CHANGELOG.md) as the
+release notes, and refuses to run if the section is missing — so a release can never
+ship notes that disagree with the changelog. It prints the git and `gh release`
+commands to finish the job.
 
 ### The icon
 
@@ -173,6 +176,7 @@ everything that needs AppKit.
 
 - [Design spec](docs/superpowers/specs/2026-07-28-clipboard-manager-design.md)
 - [Implementation plan](docs/superpowers/plans/2026-07-28-stash-clipboard-manager.md)
+- [Changelog](CHANGELOG.md) — what changed in each version
 - [Audit](docs/audit-2026-08-05.md)
 
 ---

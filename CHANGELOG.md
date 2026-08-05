@@ -1,0 +1,86 @@
+# Changelog
+
+All notable changes to Stash are recorded here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
+Stash uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
+
+`scripts/release.sh` reads the section matching the version it is cutting and uses it
+as the GitHub release notes, so this file is the single source of truth — if a version
+has no section here, the release stops rather than shipping empty notes.
+
+## [Unreleased]
+
+## [1.1.0] - 2026-08-05
+
+### Added
+
+- **Paste several items at once.** ⌘-click or ⇧-click to select multiple rows, then ↩
+  pastes them as one block — one paste, so one undo step in the app you paste into.
+  They come out in the order you originally copied them, oldest first. ⇧↑/⇧↓ extends
+  the selection by keyboard, and ⌘⌫ deletes everything selected.
+  - Several file rows paste as several files, the way Finder does.
+  - Images have no text to join, so they are left out and Stash tells you how many
+    rather than quietly pasting fewer items than you picked.
+  - The preview pane shows the exact block before you paste it.
+- **A settings button in the panel**, next to the search field, and ⌘, to match.
+- **Open Stash at login**, in Settings › General.
+- **Check for updates**, at launch and on demand from the About pane. This is the only
+  network request Stash makes, and it can be switched off.
+- **Paste as plain text**, for when you want a snippet without its formatting. The
+  formatting stays in your history either way.
+- **A configurable history limit** — 50 to 2000 items — and an option to clear history
+  when Stash quits.
+- **A live Accessibility status row** in Settings, with a button through to System
+  Settings.
+
+### Fixed
+
+- **Pasting stopped working after a rebuild.** macOS ties the Accessibility permission
+  to an app's code signature, and an unsigned build's signature changes every time it
+  is built — so each rebuild silently revoked the permission. Builds are now signed
+  with a certificate, which keeps the grant. *You will need to grant Accessibility once
+  more after installing 1.1.0, because the signature has genuinely changed.*
+- **Settings were resetting on every launch.** Adding any new option made Stash unable
+  to read the settings file it had written itself, so it silently fell back to
+  defaults — losing a customised shortcut and the excluded-apps list. Settings files
+  from older versions now load correctly.
+- **Right-clicking a row left the highlight on the previous one**, so the menu looked
+  like it would act on the wrong item.
+- **The settings window was titled "Untitled".** It now names the pane you are on, the
+  way System Settings does.
+- Pasting an item no longer silently does nothing when Accessibility is off — Stash
+  says the item was copied and that you can press ⌘V.
+
+### Changed
+
+- Settings opens as one window whether you use the menu bar, the panel's gear button
+  or ⌘,.
+
+## [1.0.0] - 2026-08-05
+
+First release.
+
+### Added
+
+- **Clipboard history** in a Liquid Glass panel, opened with a global shortcut.
+- **Five categories, sorted automatically** — Text, Links, Images, Files and Colors. A
+  URL is filed as a link, `#FF00AA` becomes a colour swatch, a Finder copy keeps its
+  file identity, and formatting travels with text rather than splitting it into a
+  category of its own.
+- **Search** across everything with text, case- and diacritic-insensitive, with live
+  per-category counts.
+- **Pins** — pinned items sit at the top and are exempt from both the history limit and
+  the image budget.
+- **A preview pane** — full-size images, colour swatches with their hex, file lists that
+  flag paths that no longer exist, and formatted text rendered the way it will paste.
+- **Keyboard control** — ↩ pastes, ⌘1–⌘9 paste a row directly, ⌘⌫ deletes, esc backs out
+  one level at a time.
+- **A rebindable global shortcut**, which warns when a combination is reserved by macOS
+  or shadows a common app shortcut.
+- **Per-app exclusions** by bundle identifier, plus automatic skipping of anything a
+  password manager marks concealed.
+
+[Unreleased]: https://github.com/Debsnil24/Stash/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Debsnil24/Stash/releases/tag/v1.1.0
+[1.0.0]: https://github.com/Debsnil24/Stash/releases/tag/v1.0.0

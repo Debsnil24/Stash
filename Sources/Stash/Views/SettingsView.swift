@@ -119,34 +119,6 @@ struct ShortcutRecorder: NSViewRepresentable {
 
 // MARK: - Settings
 
-struct SettingsView: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        TabView {
-            GeneralSettings(model: model)
-                .tabItem { Label("General", systemImage: "gearshape") }
-            ShortcutSettings(model: model)
-                .tabItem { Label("Shortcut", systemImage: "command") }
-            PrivacySettings(model: model)
-                .tabItem { Label("Privacy", systemImage: "hand.raised") }
-            AboutPane(model: model)
-                .tabItem { Label("About", systemImage: "info.circle") }
-        }
-        .frame(width: 520, height: 470)
-        // Sits over every tab rather than inside one, so the build you are looking at
-        // is identifiable without navigating anywhere.
-        .overlay(alignment: .bottomTrailing) {
-            Text(AppVersion.short)
-                .font(.system(size: 9, design: .monospaced))
-                .foregroundStyle(.tertiary)
-                .padding(.trailing, 10)
-                .padding(.bottom, 6)
-                .allowsHitTesting(false)
-        }
-    }
-}
-
 /// One place that knows how to read the bundle's version, so the About pane, the
 /// corner stamp and the update check cannot disagree.
 enum AppVersion {
@@ -172,7 +144,7 @@ enum AppVersion {
 
 // MARK: - General
 
-private struct GeneralSettings: View {
+struct GeneralSettings: View {
     @Bindable var model: AppModel
     /// Mirrors `SMAppService`, which is not observable, so the toggle needs local
     /// state that is re-read whenever the pane appears.
@@ -268,7 +240,7 @@ private struct GeneralSettings: View {
 
 // MARK: - Shortcut
 
-private struct ShortcutSettings: View {
+struct ShortcutSettings: View {
     @Bindable var model: AppModel
 
     var body: some View {
@@ -338,7 +310,7 @@ private struct ShortcutSettings: View {
 
 // MARK: - Privacy
 
-private struct PrivacySettings: View {
+struct PrivacySettings: View {
     @Bindable var model: AppModel
     @State private var newBundleID = ""
     @State private var selection: String?
@@ -422,7 +394,7 @@ private struct PrivacySettings: View {
 
 // MARK: - About
 
-private struct AboutPane: View {
+struct AboutPane: View {
     @Bindable var model: AppModel
 
     var body: some View {

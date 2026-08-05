@@ -172,11 +172,11 @@ final class AppModel {
 
     @ObservationIgnored private let settingsWindow = SettingsWindowController()
 
-    /// Opens settings from the panel or the menu bar. Both routes land here so there
-    /// is only ever one settings window.
+    /// The one route into settings. The menu bar item and the panel's gear button
+    /// both call this, so there is only ever one settings window.
     func openSettings() {
         panel.hide(restoringFocus: false)
-        settingsWindow.show(content: SettingsView(model: self))
+        settingsWindow.show(model: self)
     }
 
     let updateChecker = UpdateChecker()

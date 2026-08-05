@@ -29,8 +29,6 @@ struct StashApp: App {
                 }
                 Text("\(model.totalCount) items")
                 Divider()
-                // Not `SettingsLink`: the panel's gear button cannot use it, and two
-                // routes would mean two different settings windows.
                 Button("Settings…") { model.openSettings() }
                     .keyboardShortcut(",")
             } else if let launchError {
@@ -42,8 +40,9 @@ struct StashApp: App {
         }
         .menuBarExtraStyle(.menu)
 
-        // No `Settings` scene: `SettingsWindowController` owns the window instead,
-        // so the panel, the menu bar and ⌘, all open the same one.
+        // No SwiftUI `Settings` scene: it can only be opened by `SettingsLink` from a
+        // menu, which the panel's gear button cannot use. `SettingsWindowController`
+        // reproduces the same chrome and works from anywhere.
     }
 
     init() {

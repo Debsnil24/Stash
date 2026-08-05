@@ -257,7 +257,16 @@ final class AppModel {
         let outcome = pasteCoordinator.paste(item, imageStore: store.imageStore)
         refresh()
 
-        guard outcome == .copiedOnly else { return }
+        guard outcome == .copiedOnly else {
+            statusMessage = nil
+            return
+        }
+
+        // Always say something. The explainer below is deliberately once-only, but it
+        // used to be the *only* feedback: after the first time, a paste that could not
+        // reach Accessibility just quietly copied and looked like nothing happened.
+        statusMessage = "Accessibility is off, so the item was only copied — press ⌘V to paste it."
+
         Paster.promptForTrust()
         guard !settingsStore.settings.hasShownAccessibilityExplainer else { return }
 

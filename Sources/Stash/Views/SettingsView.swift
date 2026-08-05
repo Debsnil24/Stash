@@ -149,6 +149,10 @@ struct GeneralSettings: View {
     /// Mirrors `SMAppService`, which is not observable, so the toggle needs local
     /// state that is re-read whenever the pane appears.
     @State private var opensAtLogin = false
+    /// Same for Accessibility: `AXIsProcessTrusted()` is a poll, not a publisher, so
+    /// this re-reads on appear and on a timer while the pane is open — the user is
+    /// likely to be granting it in System Settings right now.
+    @State private var isTrusted = Paster.isTrusted
 
     var body: some View {
         Form {
@@ -179,6 +183,37 @@ struct GeneralSettings: View {
                 .foregroundStyle(.secondary)
             } header: {
                 Text("Startup")
+            }
+
+            Section {
+                LabeledContent("Accessibility") {
+                    HStack(spacing: 8) {
+                        Label(
+                            isTrusted ? "Granted" : "Not granted",
+                            systemImage: isTrusted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                        )
+                        .foregroundStyle(isTrusted ? Color.green : Color.orange)
+                        .font(.callout)
+
+                        if !isTrusted {
+                            Button("Open…") { Paster.openAccessibilitySettings() }
+                                .controlSize(.small)
+                        }
+                    }
+                }
+
+                if !isTrusted {
+                    Text("""
+                    Without it Stash still copies the item you pick — you press ⌘V yourself. \
+                    macOS ties this permission to the app's code signature, so an unsigned \
+                    build loses it every time it is rebuilt; remove the old Stash entry in \
+                    System Settings and add the new one.
+                    """)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Permissions")
             }
 
             Section {
@@ -227,7 +262,13 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { opensAtLogin = model.opensAtLogin }
+        .onAppear {
+            opensAtLogin = model.opensAtLogin
+            isTrusted = Paster.isTrusted
+        }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            isTrusted = Paster.isTrusted
+        }
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {

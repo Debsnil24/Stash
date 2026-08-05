@@ -36,8 +36,20 @@ public final class Store {
         )
     }
 
-    /// Newest-copied first.
+    /// Pinned items first, then newest-copied first within each group. Pinning that
+    /// did not move the row to the top made the pin look broken — it only exempted
+    /// the item from the cap.
+    /// The pinned/unpinned split is done in memory: `SortDescriptor` cannot sort on a
+    /// `Bool` key path, and a stable partition of at most 500 rows costs nothing.
     public func allItems() throws -> [ClipboardItem] {
+        let byRecency = try itemsByRecency()
+        return byRecency.filter(\.isPinned) + byRecency.filter { !$0.isPinned }
+    }
+
+    /// Eviction order, independent of display order: oldest-copied last, pins ignored.
+    /// `allItems()` sorts pins to the front, which would otherwise make the cap and the
+    /// image budget evict the *newest* unpinned rows.
+    private func itemsByRecency() throws -> [ClipboardItem] {
         let descriptor = FetchDescriptor<ClipboardItem>(
             sortBy: [SortDescriptor(\.lastCopiedAt, order: .reverse)]
         )
@@ -66,16 +78,11 @@ public final class Store {
             imageByteCount = png.count
         }
 
-        var rtfData: Data?
-        if case .richText(let rtf, _) = content.payload {
-            rtfData = rtf
-        }
-
         let item = ClipboardItem(
             contentHash: content.contentHash,
             kind: content.kind,
             text: content.previewText,
-            rtfData: rtfData,
+            rtfData: content.rtfData,
             imageFilename: imageFilename,
             imageByteCount: imageByteCount,
             sourceBundleID: sourceBundleID,
@@ -106,7 +113,17 @@ public final class Store {
     /// keeps the search semantics (case/diacritic-insensitive substring) out of the
     /// predicate language.
     public func items(matching query: String, kind: ItemKind?) throws -> [ClipboardItem] {
-        var items = try allItems()
+        Self.filter(try allItems(), matching: query, kind: kind)
+    }
+
+    /// Split out so a caller that already holds the full list (to compute per-category
+    /// counts, say) can filter it without a second fetch.
+    public static func filter(
+        _ items: [ClipboardItem],
+        matching query: String,
+        kind: ItemKind?
+    ) -> [ClipboardItem] {
+        var items = items
         if let kind {
             items = items.filter { $0.kind == kind }
         }
@@ -156,7 +173,7 @@ public final class Store {
     /// A second, independent budget. Evicts oldest image rows (and their files) until
     /// unpinned image bytes fit. Pinned images never count and are never evicted.
     public func enforceImageBudget() throws {
-        let images = try allItems().filter { $0.imageFilename != nil }
+        let images = try itemsByRecency().filter { $0.imageFilename != nil }
         var unpinnedBytes = images.filter { !$0.isPinned }.reduce(0) { $0 + $1.imageByteCount }
         guard unpinnedBytes > effectiveImageBudget else { return }
 
@@ -171,12 +188,20 @@ public final class Store {
         try context.save()
     }
 
-    /// Keep at most `itemCap` unpinned items, oldest by last-copied evicted first.
-    /// Pinned items do not count toward the cap and are never evicted.
+    /// Settings-driven override of `itemCap`. Nil keeps the built-in default.
+    public var itemCapOverride: Int?
+
+    public var effectiveItemCap: Int {
+        itemCapOverride ?? Self.itemCap
+    }
+
+    /// Keep at most `effectiveItemCap` unpinned items, oldest by last-copied evicted
+    /// first. Pinned items do not count toward the cap and are never evicted.
     public func enforceItemCap() throws {
-        let unpinned = try allItems().filter { !$0.isPinned }
-        guard unpinned.count > Self.itemCap else { return }
-        for item in unpinned.dropFirst(Self.itemCap) {
+        let cap = effectiveItemCap
+        let unpinned = try itemsByRecency().filter { !$0.isPinned }
+        guard unpinned.count > cap else { return }
+        for item in unpinned.dropFirst(cap) {
             if let filename = item.imageFilename {
                 _ = try? imageStore.delete(filename: filename)
             }

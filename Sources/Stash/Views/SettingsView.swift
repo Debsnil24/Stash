@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
-import SwiftUI
 import StashCore
+import SwiftUI
 
 /// Captures the next key-with-modifiers the user presses and reports it as a Carbon
 /// shortcut. An NSView is used because SwiftUI has no way to observe a raw key event
@@ -27,19 +27,56 @@ struct ShortcutRecorder: NSViewRepresentable {
         var onRecord: ((HotkeyShortcut) -> Void)?
         var title: String = ""
         private var isRecording = false
+        private var trackingArea: NSTrackingArea?
+        private var isHovering = false
 
         override var acceptsFirstResponder: Bool { true }
-        override var intrinsicContentSize: NSSize { NSSize(width: 140, height: 24) }
+        override var intrinsicContentSize: NSSize { NSSize(width: 150, height: 26) }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea { removeTrackingArea(trackingArea) }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeInKeyWindow],
+                owner: self
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            isHovering = true
+            needsDisplay = true
+            NSCursor.pointingHand.set()
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            isHovering = false
+            needsDisplay = true
+            NSCursor.arrow.set()
+        }
 
         override func draw(_ dirtyRect: NSRect) {
             let text = isRecording ? "Press a shortcut…" : title
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 13),
+                .font: NSFont.systemFont(ofSize: 13, weight: isRecording ? .regular : .medium),
                 .foregroundColor: isRecording ? NSColor.secondaryLabelColor : NSColor.labelColor,
             ]
-            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+
+            let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
+            if isRecording {
+                NSColor.controlAccentColor.withAlphaComponent(0.12).setFill()
+            } else if isHovering {
+                NSColor.separatorColor.withAlphaComponent(0.35).setFill()
+            } else {
+                NSColor.clear.setFill()
+            }
+            shape.fill()
             (isRecording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
-            path.stroke()
+            shape.lineWidth = isRecording ? 1.5 : 1
+            shape.stroke()
+
             let size = text.size(withAttributes: attributes)
             text.draw(
                 at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
@@ -53,8 +90,17 @@ struct ShortcutRecorder: NSViewRepresentable {
             needsDisplay = true
         }
 
+        /// Escape cancels the recording instead of being captured as a shortcut —
+        /// otherwise there is no way out of the recorder once it is armed.
         override func keyDown(with event: NSEvent) {
             guard isRecording else { super.keyDown(with: event); return }
+
+            if Int(event.keyCode) == kVK_Escape {
+                isRecording = false
+                needsDisplay = true
+                return
+            }
+
             isRecording = false
             needsDisplay = true
 
@@ -71,44 +117,256 @@ struct ShortcutRecorder: NSViewRepresentable {
     }
 }
 
+// MARK: - Settings
+
 struct SettingsView: View {
     @Bindable var model: AppModel
-    @State private var newBundleID = ""
-    @State private var selection: String?
+
+    var body: some View {
+        TabView {
+            GeneralSettings(model: model)
+                .tabItem { Label("General", systemImage: "gearshape") }
+            ShortcutSettings(model: model)
+                .tabItem { Label("Shortcut", systemImage: "command") }
+            PrivacySettings(model: model)
+                .tabItem { Label("Privacy", systemImage: "hand.raised") }
+            AboutPane(model: model)
+                .tabItem { Label("About", systemImage: "info.circle") }
+        }
+        .frame(width: 520, height: 470)
+        // Sits over every tab rather than inside one, so the build you are looking at
+        // is identifiable without navigating anywhere.
+        .overlay(alignment: .bottomTrailing) {
+            Text(AppVersion.short)
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .padding(.trailing, 10)
+                .padding(.bottom, 6)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// One place that knows how to read the bundle's version, so the About pane, the
+/// corner stamp and the update check cannot disagree.
+enum AppVersion {
+    static var marketing: String? {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    }
+
+    static var build: String? {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    }
+
+    /// `v1.0.0 (3)`, or `dev` when running outside a bundle.
+    static var short: String {
+        guard let marketing else { return "dev" }
+        return build.map { "v\(marketing) (\($0))" } ?? "v\(marketing)"
+    }
+
+    static var long: String {
+        guard let marketing else { return "Development build" }
+        return build.map { "Version \(marketing) (\($0))" } ?? "Version \(marketing)"
+    }
+}
+
+// MARK: - General
+
+private struct GeneralSettings: View {
+    @Bindable var model: AppModel
+    /// Mirrors `SMAppService`, which is not observable, so the toggle needs local
+    /// state that is re-read whenever the pane appears.
+    @State private var opensAtLogin = false
 
     var body: some View {
         Form {
-            Section("Shortcut") {
+            Section {
+                Toggle("Open Stash at login", isOn: Binding(
+                    get: { opensAtLogin },
+                    set: { newValue in
+                        model.setOpensAtLogin(newValue)
+                        opensAtLogin = model.opensAtLogin
+                    }
+                ))
+                .disabled(!model.canOpenAtLogin)
+
+                if !model.canOpenAtLogin {
+                    Text("""
+                    Available once Stash is running from Stash.app. The bare executable \
+                    built by `swift run` has no bundle for macOS to register.
+                    """)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                Toggle("Check for updates at launch", isOn: binding(\.checkForUpdatesAutomatically))
+                Text("""
+                Asks GitHub once per launch whether a newer release exists. This is the \
+                only network request Stash makes — nothing about your clipboard is sent.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            } header: {
+                Text("Startup")
+            }
+
+            Section {
+                Toggle("Paste as plain text", isOn: binding(\.pasteAsPlainText))
+                Text("""
+                Formatting is still kept in your history — this only changes what Stash \
+                writes out when you paste.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            } header: {
+                Text("Pasting")
+            }
+
+            Section {
+                LabeledContent("Keep") {
+                    HStack(spacing: 8) {
+                        Stepper(
+                            value: binding(\.historyLimit),
+                            in: AppSettings.historyLimitRange,
+                            step: 50
+                        ) {
+                            Text("\(model.settingsStore.settings.effectiveHistoryLimit) items")
+                                .monospacedDigit()
+                        }
+                    }
+                }
+
+                Text("""
+                Pinned items are exempt: they never count toward the limit and are never \
+                evicted. Images have a separate 500 MB budget.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                LabeledContent("Stored now", value: "\(model.totalCount) items")
+
+                Toggle("Clear history when Stash quits", isOn: binding(\.clearHistoryOnQuit))
+
+                Button("Clear history now…", role: .destructive) {
+                    try? model.store.deleteAll()
+                    model.refresh()
+                }
+            } header: {
+                Text("History")
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { opensAtLogin = model.opensAtLogin }
+    }
+
+    private func binding<Value>(_ keyPath: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { model.settingsStore.settings[keyPath: keyPath] },
+            set: { newValue in model.updateSettings { $0[keyPath: keyPath] = newValue } }
+        )
+    }
+}
+
+// MARK: - Shortcut
+
+private struct ShortcutSettings: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
                 LabeledContent("Open Stash") {
                     ShortcutRecorder(current: model.currentShortcut) { shortcut in
                         model.updateShortcut(shortcut)
                     }
-                    .frame(width: 140, height: 24)
+                    .frame(width: 150, height: 26)
                 }
+
+                Text("Click the field, then press the combination you want.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
                 if let error = model.hotkeyError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .font(.callout)
                 }
+            } header: {
+                Text("Global shortcut")
+            }
 
+            Section {
                 Text("""
-                ⌘⇧V is the standard Paste and Match Style shortcut in most apps; binding it here \
-                shadows that system-wide while Stash runs. ⌥⌘V is the recommended alternative.
+                ⌘⇧V is the standard Paste and Match Style shortcut in most apps; binding it \
+                here shadows that system-wide while Stash runs. ⌥⌘V collides with nothing \
+                standard.
                 """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-                Button("Use ⌥⌘V instead") {
-                    model.updateShortcut(.optionCommandV)
+                HStack {
+                    Button("Use ⌥⌘V") { model.updateShortcut(.optionCommandV) }
+                    Button("Use ⌘⇧V") { model.updateShortcut(.commandShiftV) }
                 }
+            } header: {
+                Text("Suggestions")
             }
 
-            Section("Never record from these apps") {
+            Section {
+                shortcutRow("↩", "Paste the selected item")
+                shortcutRow("⌘1 – ⌘9", "Paste that row directly")
+                shortcutRow("↑ ↓", "Move the selection")
+                shortcutRow("⌘⌫", "Delete the selected item")
+                shortcutRow("esc", "Clear search, then filter, then close")
+            } header: {
+                Text("Inside the panel")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func shortcutRow(_ keys: String, _ description: String) -> some View {
+        LabeledContent(description) {
+            Text(keys)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+        }
+    }
+}
+
+// MARK: - Privacy
+
+private struct PrivacySettings: View {
+    @Bindable var model: AppModel
+    @State private var newBundleID = ""
+    @State private var selection: String?
+
+    var body: some View {
+        Form {
+            Section {
+                Label(
+                    "Content marked concealed by password managers is never recorded.",
+                    systemImage: "lock.fill"
+                )
+                .font(.callout)
+
+                Label(
+                    "Nothing leaves your Mac. There is no network code in Stash.",
+                    systemImage: "wifi.slash"
+                )
+                .font(.callout)
+            } header: {
+                Text("Always on")
+            }
+
+            Section {
                 Text("""
-                Matched on bundle identifier. This is best-effort: macOS does not report which \
-                app wrote to the clipboard, so Stash infers it from the frontmost app. A copy made \
-                during an app switch, or by a background app, may be attributed incorrectly.
+                Matched on bundle identifier. This is best-effort: macOS does not report \
+                which app wrote to the clipboard, so Stash infers it from the frontmost app. \
+                A copy made during an app switch, or by a background app, may be attributed \
+                incorrectly.
                 """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -119,27 +377,28 @@ struct SettingsView: View {
                     }
                 }
                 .frame(minHeight: 120)
+                .overlay {
+                    if model.settingsStore.settings.excludedBundleIDs.isEmpty {
+                        Text("No excluded apps")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
 
                 HStack {
                     TextField("com.example.app", text: $newBundleID)
                         .textFieldStyle(.roundedBorder)
+                        .onSubmit { addBundleID() }
                     Button("Add") { addBundleID() }
                         .disabled(newBundleID.trimmingCharacters(in: .whitespaces).isEmpty)
                     Button("Remove") { removeSelected() }
                         .disabled(selection == nil)
                 }
-            }
-
-            Section("History") {
-                LabeledContent("Items", value: "\(model.items.count) shown, cap \(Store.itemCap) unpinned")
-                Button("Clear history…", role: .destructive) {
-                    try? model.store.deleteAll()
-                    model.refresh()
-                }
+            } header: {
+                Text("Never record from these apps")
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 560)
     }
 
     private func addBundleID() {
@@ -158,5 +417,95 @@ struct SettingsView: View {
         ids.removeAll { $0 == selection }
         model.applyExcludedBundleIDs(ids)
         self.selection = nil
+    }
+}
+
+// MARK: - About
+
+private struct AboutPane: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer()
+
+            if let icon = NSApplication.shared.applicationIconImage {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 88, height: 88)
+            }
+
+            VStack(spacing: 4) {
+                Text("Stash")
+                    .font(.system(size: 22, weight: .semibold))
+                Text(AppVersion.long)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Text("Clipboard history for macOS. Everything stays on this Mac.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+
+            updateSection
+                .frame(height: 46)
+
+            Spacer()
+
+            HStack(spacing: 4) {
+                Text("Made with")
+                Image(systemName: "heart.fill")
+                    .foregroundStyle(.pink)
+                Text("by Debsnil Samudra")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .padding(.bottom, 18)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The button and its result share one slot of fixed height, so the pane does not
+    /// jump as the state changes.
+    @ViewBuilder
+    private var updateSection: some View {
+        VStack(spacing: 6) {
+            switch model.updateChecker.state {
+            case .checking:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking…").font(.caption).foregroundStyle(.secondary)
+                }
+
+            case .available(let version, let url):
+                Button("Download \(version)") { NSWorkspace.shared.open(url) }
+                    .buttonStyle(.borderedProminent)
+                Text("A newer version is available.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+            case .upToDate:
+                Label("Stash is up to date", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                checkButton
+
+            case .failed(let message):
+                Text(message).font(.caption).foregroundStyle(.secondary)
+                checkButton
+
+            case .idle:
+                checkButton
+            }
+        }
+    }
+
+    private var checkButton: some View {
+        Button("Check for Updates") {
+            Task { await model.updateChecker.check() }
+        }
+        .controlSize(.small)
     }
 }

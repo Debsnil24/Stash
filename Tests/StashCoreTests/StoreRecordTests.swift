@@ -27,20 +27,58 @@ private func makeStore() throws -> (Store, URL) {
 }
 
 @MainActor
-@Test func recordingRichTextKeepsBothRTFAndPlainText() throws {
+@Test func recordingFormattedTextKeepsBothRTFAndPlainText() throws {
     let (store, dir) = try makeStore()
     defer { try? FileManager.default.removeItem(at: dir) }
 
     try store.record(
-        .richText(rtf: Fixtures.sampleRTF, plain: Fixtures.sampleRTFPlainText),
+        .text(Fixtures.sampleRTFPlainText, rtf: Fixtures.sampleRTF),
         sourceBundleID: nil,
         at: Date(timeIntervalSince1970: 100)
     )
 
     let item = try store.allItems()[0]
-    #expect(item.kind == .richText)
+    // Formatting is an attribute, not a category: this is still a Text item.
+    #expect(item.kind == .text)
+    #expect(item.hasFormatting)
     #expect(item.rtfData == Fixtures.sampleRTF)
     #expect(item.text == Fixtures.sampleRTFPlainText)
+}
+
+@MainActor
+@Test func recordingAFileStoresItsPaths() throws {
+    let (store, dir) = try makeStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    try store.record(.file(paths: ["/tmp/a.txt", "/tmp/b.txt"]), sourceBundleID: nil, at: Date())
+
+    let item = try store.allItems()[0]
+    #expect(item.kind == .file)
+    #expect(item.filePaths == ["/tmp/a.txt", "/tmp/b.txt"])
+}
+
+@MainActor
+@Test func recordingAColorStoresItsHex() throws {
+    let (store, dir) = try makeStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    try store.record(.color(hex: "#ff00aa"), sourceBundleID: nil, at: Date())
+
+    let item = try store.allItems()[0]
+    #expect(item.kind == .color)
+    #expect(item.colorHex == "#FF00AA")
+}
+
+@MainActor
+@Test func pinnedItemsSortAboveNewerUnpinnedOnes() throws {
+    let (store, dir) = try makeStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let old = try store.record(.text("old"), sourceBundleID: nil, at: Date(timeIntervalSince1970: 1))
+    try store.record(.text("new"), sourceBundleID: nil, at: Date(timeIntervalSince1970: 2))
+    try store.setPinned(true, on: old)
+
+    #expect(try store.allItems().map(\.text) == ["old", "new"])
 }
 
 @MainActor

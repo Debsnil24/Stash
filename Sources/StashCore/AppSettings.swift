@@ -10,6 +10,26 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var excludedBundleIDs: [String] = []
     public var hasShownAccessibilityExplainer: Bool = false
 
+    /// How many unpinned items to keep. Pinned items never count toward it.
+    public var historyLimit: Int = 500
+    /// Strip formatting on paste, so a snippet lands as plain text in the target app.
+    /// The RTF is still kept in history — this only changes what is written out.
+    public var pasteAsPlainText: Bool = false
+    /// Wipe the whole history when Stash quits. Off by default: a clipboard manager
+    /// that forgets everything on quit is not one.
+    public var clearHistoryOnQuit: Bool = false
+    /// Ask GitHub once per launch whether a newer release exists. The only outbound
+    /// request Stash makes; nothing about your history is ever sent.
+    public var checkForUpdatesAutomatically: Bool = true
+
+    /// Bounds the limit so a hand-edited settings file cannot ask for zero or for
+    /// something that would take the store minutes to enforce.
+    public static let historyLimitRange = 50...2000
+
+    public var effectiveHistoryLimit: Int {
+        min(max(historyLimit, Self.historyLimitRange.lowerBound), Self.historyLimitRange.upperBound)
+    }
+
     public init() {}
 
     public static let `default` = AppSettings()

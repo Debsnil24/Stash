@@ -52,12 +52,30 @@ public final class ClipboardItem {
         set { kindRaw = newValue.rawValue }
     }
 
-    /// Human-readable app name from the bundle identifier, or nil if not found.
+    /// Human-readable app name from the bundle identifier, or nil if unattributed.
+    /// Resolution is memoised in `AppInfoCache` — this is read from SwiftUI `body`.
+    @MainActor
     public var appName: String? {
-        guard let bundleID = sourceBundleID else { return nil }
-        return NSWorkspace.shared.runningApplications
-            .first { $0.bundleIdentifier == bundleID }?
-            .localizedName
-            ?? bundleID
+        sourceBundleID.map(AppInfoCache.displayName(for:))
+    }
+
+    @MainActor
+    public var appIcon: NSImage? {
+        sourceBundleID.flatMap(AppInfoCache.icon(for:))
+    }
+
+    /// True when the source offered formatting alongside the text. Not a category —
+    /// a bolded sentence is still `.text` (see `ItemKind`).
+    public var hasFormatting: Bool { rtfData != nil }
+
+    /// Non-empty only for `.file` items. One absolute path per line in `text`.
+    public var filePaths: [String] {
+        guard kind == .file, let text else { return [] }
+        return text.split(separator: "\n").map(String.init)
+    }
+
+    /// The stored `#RRGGBB`/`#RRGGBBAA` string, for `.color` items only.
+    public var colorHex: String? {
+        kind == .color ? text : nil
     }
 }

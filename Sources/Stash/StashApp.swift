@@ -1,16 +1,33 @@
 import AppKit
-import SwiftUI
 import StashCore
+import SwiftUI
+
+/// Exists for one reason: `applicationWillTerminate`. SwiftUI's `App` has no
+/// equivalent hook, and "clear history when Stash quits" has to run there.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// `@NSApplicationDelegateAdaptor` constructs the delegate itself, so there is no
+    /// initialiser to hand the model to. `StashApp.init` publishes it here instead.
+    static var model: AppModel?
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { Self.model?.handleTermination() }
+    }
+}
 
 @main
 struct StashApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model: AppModel?
     @State private var launchError: String?
 
     var body: some Scene {
         MenuBarExtra("Stash", systemImage: "doc.on.clipboard") {
             if let model {
-                Text("\(model.items.count) items")
+                Button("Open Stash \(model.currentShortcut.displayString)") {
+                    model.togglePanel()
+                }
+                Text("\(model.totalCount) items")
                 Divider()
                 SettingsLink { Text("Settings…") }
             } else if let launchError {
@@ -37,6 +54,8 @@ struct StashApp: App {
             model.startMonitoring()
             model.panel.setContent(PanelView(model: model))
             model.registerHotkey()
+            AppDelegate.model = model
+            model.checkForUpdatesIfEnabled()
             _model = State(initialValue: model)
         } catch {
             _launchError = State(initialValue: "Stash could not start: \(error.localizedDescription)")

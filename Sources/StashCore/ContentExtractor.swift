@@ -8,10 +8,22 @@ public enum ExtractionResult: Equatable, Sendable {
     case imageTooLarge(byteCount: Int)
 }
 
-/// Reads the richest usable representation off a pasteboard.
-/// Preference order is image -> RTF -> plain text.
+/// Decides which of the five categories a pasteboard belongs to.
+///
+/// Order: **file → color → plain text → image → formatted-text fallback**.
+///
+/// Plain text is read from `public.utf8-plain-text` *before* any HTML is touched.
+/// Browsers, Slack, Notion and editors put `public.html` on the pasteboard for
+/// essentially every copy, so checking HTML first funnelled almost the entire
+/// history into a single "Rich Text" bucket. Formatting is now an attribute
+/// (`CapturedContent.rtfData`) attached to a text item, never a category.
 public enum ContentExtractor {
     public static let maxImageBytes = 32 * 1024 * 1024
+
+    /// Converting HTML to RTF runs WebKit's parser on the main actor, inside the
+    /// 0.2 s poll. Bounding the input keeps a large page copy from hitching the UI;
+    /// past this size the item is still captured, just without its formatting.
+    public static let maxHTMLConversionBytes = 256 * 1024
 
     private static let log = Logger(subsystem: "com.debsnil.stash", category: "extraction")
 
@@ -20,6 +32,26 @@ public enum ContentExtractor {
         from pasteboard: PasteboardReading,
         maxImageBytes: Int = ContentExtractor.maxImageBytes
     ) -> ExtractionResult {
+        // Files first: a Finder copy also puts the filename on as plain text, and the
+        // file identity is the more useful of the two.
+        let fileURLs = pasteboard.fileURLs()
+        if !fileURLs.isEmpty {
+            return .captured(.file(paths: fileURLs.map(\.path)))
+        }
+
+        // A real NSColor on the pasteboard (color pickers, design tools).
+        if let color = pasteboard.color(), let hex = hexString(from: color) {
+            return .captured(.color(hex: hex))
+        }
+
+        if let raw = pasteboard.string(forType: .string),
+           !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return .captured(classify(plainText: raw, pasteboard: pasteboard))
+        }
+
+        // Image — reached only when the pasteboard carries no plain text. HTML-only
+        // image copies (which carry alt text, not real text) land here too.
         if let png = pngData(from: pasteboard) {
             guard png.count <= maxImageBytes else {
                 log.notice("Skipping image of \(png.count) bytes: exceeds per-item limit of \(maxImageBytes)")
@@ -28,57 +60,155 @@ public enum ContentExtractor {
             return .captured(.image(png: png))
         }
 
-        if let rtf = pasteboard.data(forType: .rtf),
-           let attributed = NSAttributedString(rtf: rtf, documentAttributes: nil),
-           !attributed.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .captured(.richText(rtf: rtf, plain: attributed.string))
-        }
-
-        // Browsers often offer HTML but no RTF. Convert once, so `.richText` stays a
-        // single shape and pasting into Notes or Word still keeps formatting.
-        if let html = pasteboard.data(forType: .html),
-           let attributed = try? NSAttributedString(
-               data: html,
-               options: [.documentType: NSAttributedString.DocumentType.html,
-                         .characterEncoding: String.Encoding.utf8.rawValue],
-               documentAttributes: nil
-           ),
-           !attributed.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let rtf = attributed.rtf(
-               from: NSRange(location: 0, length: attributed.length),
-               documentAttributes: [:]
-           ) {
-            return .captured(.richText(rtf: rtf, plain: attributed.string))
-        }
-
-        if let text = pasteboard.string(forType: .string),
-           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .captured(.text(text))
+        // Last resort: a pasteboard with formatted text but no plain-text flavour.
+        if let (plain, rtf) = formattedText(from: pasteboard) {
+            return .captured(classify(plainText: plain, rtf: rtf))
         }
 
         return .empty
     }
 
+    // MARK: - Classification
+
+    @MainActor
+    private static func classify(plainText: String, pasteboard: PasteboardReading) -> CapturedContent {
+        classify(plainText: plainText, rtf: formattedText(from: pasteboard)?.rtf)
+    }
+
+    private static func classify(plainText: String, rtf: Data?) -> CapturedContent {
+        let trimmed = plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let hex = hexString(fromLiteral: trimmed) {
+            return .color(hex: hex)
+        }
+        if isLink(trimmed) {
+            return .link(trimmed, rtf: rtf)
+        }
+        return .text(plainText, rtf: rtf)
+    }
+
+    /// A single-token, single-line string that parses as a web or mail URL.
+    /// Deliberately strict: a paragraph that happens to contain a link is still text.
+    static func isLink(_ candidate: String) -> Bool {
+        guard !candidate.isEmpty,
+              candidate.count <= 2048,
+              !candidate.contains(where: { $0 == " " || $0.isNewline })
+        else { return false }
+
+        guard let components = URLComponents(string: candidate) else { return false }
+
+        if let scheme = components.scheme?.lowercased() {
+            switch scheme {
+            case "http", "https", "ftp", "ftps", "mailto":
+                // `mailto:` has no host; the others must have one.
+                return scheme == "mailto" ? !(components.path.isEmpty) : !(components.host?.isEmpty ?? true)
+            default:
+                return false
+            }
+        }
+
+        // Scheme-less but clearly a host: `www.example.com`, `example.com/page`.
+        let head = candidate.split(separator: "/", maxSplits: 1).first.map(String.init) ?? candidate
+        guard head.contains("."), !head.hasPrefix("."), !head.hasSuffix(".") else { return false }
+        let tld = head.split(separator: ".").last.map(String.init) ?? ""
+        return tld.count >= 2 && tld.allSatisfy(\.isLetter)
+    }
+
+    /// `#RGB`, `#RRGGBB`, `#RRGGBBAA` (with or without the `#`), and nothing else.
+    static func hexString(fromLiteral candidate: String) -> String? {
+        var body = candidate
+        if body.hasPrefix("#") { body.removeFirst() }
+        guard [3, 6, 8].contains(body.count),
+              body.allSatisfy(\.isHexDigit)
+        else { return nil }
+
+        if body.count == 3 {
+            body = body.map { "\($0)\($0)" }.joined()
+        }
+        return "#" + body.uppercased()
+    }
+
+    @MainActor
+    private static func hexString(from color: NSColor) -> String? {
+        guard let srgb = color.usingColorSpace(.sRGB) else { return nil }
+        let r = Int((srgb.redComponent * 255).rounded())
+        let g = Int((srgb.greenComponent * 255).rounded())
+        let b = Int((srgb.blueComponent * 255).rounded())
+        let a = Int((srgb.alphaComponent * 255).rounded())
+        return a == 255
+            ? String(format: "#%02X%02X%02X", r, g, b)
+            : String(format: "#%02X%02X%02X%02X", r, g, b, a)
+    }
+
+    // MARK: - Formatting
+
+    /// The formatting flavour, if any. RTF is preferred because reading it costs
+    /// nothing; HTML is converted only when it is small enough to be safe on the
+    /// main actor (see `maxHTMLConversionBytes`).
+    @MainActor
+    private static func formattedText(from pasteboard: PasteboardReading) -> (plain: String, rtf: Data)? {
+        if let rtf = pasteboard.data(forType: .rtf),
+           let attributed = NSAttributedString(rtf: rtf, documentAttributes: nil),
+           !attributed.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return (attributed.string, rtf)
+        }
+
+        guard let html = pasteboard.data(forType: .html) else { return nil }
+        guard html.count <= maxHTMLConversionBytes else {
+            log.notice("Skipping HTML→RTF conversion for \(html.count) bytes: over the conversion limit")
+            return nil
+        }
+
+        guard let attributed = try? NSAttributedString(
+            data: html,
+            options: [.documentType: NSAttributedString.DocumentType.html,
+                      .characterEncoding: String.Encoding.utf8.rawValue],
+            documentAttributes: nil
+        ),
+            !attributed.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            let rtf = attributed.rtf(
+                from: NSRange(location: 0, length: attributed.length),
+                documentAttributes: [:]
+            )
+        else { return nil }
+
+        return (attributed.string, rtf)
+    }
+
+    // MARK: - Images
+
     /// PNG is taken as-is. TIFF (what screenshots and most apps put on the pasteboard)
     /// is re-encoded once, so the store only ever holds PNGs.
+    ///
+    /// macOS 26 screenshots produce TIFF data that `NSBitmapImageRep(data:)` alone
+    /// cannot decode. `NSImage(pasteboard:)` uses `CGImageSource` internally which
+    /// handles these TIFF variants that `NSBitmapImageRep` rejects.
     @MainActor
     private static func pngData(from pasteboard: PasteboardReading) -> Data? {
-        // PNG — take as-is.
         if let png = pasteboard.data(forType: .png) {
             return png
         }
 
-        // TIFF — screenshots (⌘⇧4) and most apps put image data here.
-        // NSBitmapImageRep alone can fail on certain TIFF variants, so we also try NSImage.
+        if let nsImage = pasteboard.image(), nsImage.isValid,
+           let tiffData = nsImage.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiffData),
+           let pngData = rep.representation(using: .png, properties: [:])
+        {
+            return pngData
+        }
+
         if let tiff = pasteboard.data(forType: .tiff) {
             if let rep = NSBitmapImageRep(data: tiff),
-               let pngData = rep.representation(using: .png, properties: [:]) {
+               let pngData = rep.representation(using: .png, properties: [:])
+            {
                 return pngData
             }
             if let nsImage = NSImage(data: tiff),
                let tiffData = nsImage.tiffRepresentation,
                let rep = NSBitmapImageRep(data: tiffData),
-               let pngData = rep.representation(using: .png, properties: [:]) {
+               let pngData = rep.representation(using: .png, properties: [:])
+            {
                 return pngData
             }
         }

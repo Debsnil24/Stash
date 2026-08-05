@@ -17,28 +17,35 @@
 Every task's requirements implicitly include this section.
 
 **Environment**
+
 - macOS 26.5.2, Apple Silicon. Xcode 26.6, Swift 6.3.3.
 - Deployment target **macOS 26** (Liquid Glass requires it). `platforms: [.macOS("26.0")]`.
 - **No third-party dependencies.** `Package.swift` has an empty `dependencies:` array and it stays empty.
 
 **Build & test**
+
 - The project is a Swift Package. **Never create or edit an `.xcodeproj`/`.pbxproj`.**
 - Package manifest header is exactly `// swift-tools-version: 6.0`. Swift 6 language mode is the default at this tools version; do not add `swiftLanguageModes:`.
 - **The test command in this plan is always `swift test --filter <testFunctionName>`.** Never `xcodebuild test`. Run it from the repository root.
 - Tests use Swift Testing: `import Testing`, `@Test func name() { #expect(...) }`. Not XCTest.
 
 **Concurrency posture (Swift 6 enforces this — code that ignores it will not compile)**
+
 - `Store`, `ImageStore`, `ClipboardMonitor`, `SettingsStore`, `PanelController`, `HotkeyManager`, `PasteCoordinator` are all **`@MainActor`**.
 - `ModelContainer` and `ModelContext` are created and used **only on the main actor**. `ClipboardItem` instances never cross an actor boundary.
 - Every test function that touches those types is annotated `@MainActor`.
 - Pure value types (`CapturedContent`, `PrivacyFilter`, `AppSettings`, `ItemKind`) are `Sendable` and actor-agnostic.
 
 **Verbatim spec values — use these exact numbers**
+
 - Poll interval: **0.2 s**.
 - Item cap: **500 unpinned items**, oldest by last-copied evicted first. **Pinned items are exempt.**
 - Image budget: **500 MB** (`500 * 1024 * 1024` bytes), oldest image files evicted first. **Pinned items are exempt.**
 - Per-item image limit: **32 MB** (`32 * 1024 * 1024` bytes). Larger images are skipped, with a logged reason.
-- Type preference when reading the pasteboard: **image → RTF → plain text**.
+- Type preference when reading the pasteboard: **plain text → rich text (RTF/HTML) → image**.
+  Screenshots and other content often carry both image and text on the pasteboard; text is preferred so
+  those items land in the right category (Text / Rich Text) instead of Image. Image is captured only
+  when no text is available (pure screenshots, copied images from Preview, etc.).
 - Default hotkey **⌘⇧V**; recommended alternative **⌥⌘V**. User-configurable.
 - Storage: `~/Library/Application Support/Stash/Stash.store` and `~/Library/Application Support/Stash/images/<uuid>.png`.
 - Corrupt database is moved aside to `Stash-corrupt-<yyyy-MM-dd>`.
@@ -46,22 +53,27 @@ Every task's requirements implicitly include this section.
 - Exclude list is keyed on **bundle identifier**, never display name.
 
 **Behavioural invariants**
-- **⌘V is never intercepted.** The app installs no event tap on ⌘V and registers no hotkey on ⌘V. It only *synthesises* ⌘V after a user picks an item.
+
+- **⌘V is never intercepted.** The app installs no event tap on ⌘V and registers no hotkey on ⌘V. It only _synthesises_ ⌘V after a user picks an item.
 - The app exclude list is **best-effort** (source app is inferred from `NSWorkspace.shared.frontmostApplication`). Any UI copy describing it must say so; never present it as a guarantee.
 - Rejected content is dropped in memory and never written to disk.
 - SwiftData **schema versioning is enabled from v1**.
 
 **Commit rules**
+
 - Commit after every task, using the exact `git commit -m` text given in the task.
 - **Never add `Co-Authored-By`, "Generated with Claude", or any AI attribution line to a commit message.** (User's global instructions.)
 
 **Observation macro gotchas (bite in Tasks 9, 11, 12)**
+
 - `@Observable` rewrites stored properties into computed accessors. **`didSet`/`willSet` observers and `lazy` stored properties do not survive that rewrite.** Drive side effects from the view via `.onChange`, and mark any `lazy` property `@ObservationIgnored`.
 
 **Panel keyboard navigation gotcha (Task 12)**
+
 - `.onKeyPress` on a SwiftUI `View` does **not** fire when a focused `TextField` is consuming arrow/return/escape keys. The local event monitor (`NSEvent.addLocalMonitorForEvents`) in `PanelController` is the primary keyboard-navigation path, not a fallback. It is installed on panel `onAppear` and removed on `onDisappear`.
 
 **Scope**
+
 - Files and folders, sync, snippets, OCR, text transforms, multiple boards, export, analytics and auto-update are **out of scope**. Do not build them.
 
 ---
@@ -133,6 +145,7 @@ Tasks 1–8 and 14 are fully unit-tested. Tasks 9–13 and 15 touch global hotke
 ### Task 1: Package scaffold, paths, content hashing
 
 **Files:**
+
 - Create: `Package.swift`
 - Create: `Sources/StashCore/StashPaths.swift`
 - Create: `Sources/StashCore/ContentHasher.swift`
@@ -141,6 +154,7 @@ Tasks 1–8 and 14 are fully unit-tested. Tasks 9–13 and 15 touch global hotke
 - Test: `Tests/StashCoreTests/ContentHasherTests.swift`
 
 **Interfaces:**
+
 - Consumes: nothing.
 - Produces:
   - `enum StashPaths` with `static func supportDirectory(base: URL) -> URL`, `static func defaultBaseDirectory() throws -> URL`, `static func storeURL(in support: URL) -> URL`, `static func imagesDirectory(in support: URL) -> URL`, `static func corruptStoreName(for date: Date) -> String`
@@ -347,11 +361,13 @@ git commit -m "Scaffold Swift package with paths and content hashing"
 ### Task 2: Image file store
 
 **Files:**
+
 - Create: `Sources/StashCore/ImageStore.swift`
 - Test: `Tests/StashCoreTests/ImageStoreTests.swift`
 - Test: `Tests/StashCoreTests/Fixtures.swift`
 
 **Interfaces:**
+
 - Consumes: `StashPaths` (Task 1).
 - Produces: `@MainActor final class ImageStore`
   - `init(directory: URL) throws` — creates the directory if absent
@@ -540,6 +556,7 @@ git commit -m "Add image file store with atomic writes and idempotent delete"
 ### Task 3: Model, versioned schema, record and dedupe
 
 **Files:**
+
 - Create: `Sources/StashCore/ItemKind.swift`
 - Create: `Sources/StashCore/CapturedContent.swift`
 - Create: `Sources/StashCore/ClipboardItem.swift`
@@ -548,6 +565,7 @@ git commit -m "Add image file store with atomic writes and idempotent delete"
 - Test: `Tests/StashCoreTests/StoreRecordTests.swift`
 
 **Interfaces:**
+
 - Consumes: `ContentHasher`, `ImageStore` (Tasks 1–2).
 - Produces:
   - `public enum ItemKind: String, Codable, CaseIterable, Sendable { case text, richText, image }`
@@ -952,11 +970,13 @@ git commit -m "Add SwiftData model, versioned schema and dedupe-on-record"
 ### Task 4: Item cap, pin exemption, search and category filter
 
 **Files:**
+
 - Modify: `Sources/StashCore/Store.swift`
 - Test: `Tests/StashCoreTests/StoreCapTests.swift`
 - Test: `Tests/StashCoreTests/StoreSearchTests.swift`
 
 **Interfaces:**
+
 - Consumes: `Store` (Task 3).
 - Produces, added to `Store`:
   - `func enforceItemCap() throws`
@@ -1210,10 +1230,12 @@ git commit -m "Enforce 500-item cap with pin exemption, add search and category 
 ### Task 5: Image budget eviction
 
 **Files:**
+
 - Modify: `Sources/StashCore/Store.swift`
 - Test: `Tests/StashCoreTests/StoreImageBudgetTests.swift`
 
 **Interfaces:**
+
 - Consumes: `Store` (Tasks 3–4).
 - Produces, added to `Store`:
   - `var imageBudgetBytesOverride: Int?` — settable so tests can use a small budget instead of writing 500 MB
@@ -1374,12 +1396,14 @@ git commit -m "Add 500 MB image budget eviction with pin exemption"
 ### Task 6: Pasteboard abstraction and content extraction
 
 **Files:**
+
 - Create: `Sources/StashCore/PasteboardReading.swift`
 - Create: `Sources/StashCore/ContentExtractor.swift`
 - Test: `Tests/StashCoreTests/FakePasteboard.swift`
 - Test: `Tests/StashCoreTests/ContentExtractorTests.swift`
 
 **Interfaces:**
+
 - Consumes: `CapturedContent` (Task 3).
 - Produces:
   - `@MainActor public protocol PasteboardReading: AnyObject` with `var changeCount: Int { get }`, `var availableTypes: [NSPasteboard.PasteboardType] { get }`, `func data(forType: NSPasteboard.PasteboardType) -> Data?`, `func string(forType: NSPasteboard.PasteboardType) -> String?`
@@ -1598,7 +1622,7 @@ public enum ExtractionResult: Equatable, Sendable {
 }
 
 /// Reads the richest usable representation off a pasteboard.
-/// Preference order is image -> RTF -> plain text.
+/// Preference order is plain text -> rich text (RTF/HTML) -> image.
 public enum ContentExtractor {
     public static let maxImageBytes = 32 * 1024 * 1024
 
@@ -1681,10 +1705,12 @@ git commit -m "Add pasteboard protocol seam and content extraction with type pre
 ### Task 7: Privacy filtering
 
 **Files:**
+
 - Create: `Sources/StashCore/PrivacyFilter.swift`
 - Test: `Tests/StashCoreTests/PrivacyFilterTests.swift`
 
 **Interfaces:**
+
 - Consumes: nothing beyond AppKit types.
 - Produces:
   - `public struct PrivacyFilter: Equatable, Sendable` with `var excludedBundleIDs: Set<String>`, `init(excludedBundleIDs: Set<String> = [])`, `func decide(availableTypes: [NSPasteboard.PasteboardType], sourceBundleID: String?) -> Decision`
@@ -1826,10 +1852,12 @@ git commit -m "Add privacy filter for concealed markers and excluded bundle IDs"
 ### Task 8: Clipboard monitor
 
 **Files:**
+
 - Create: `Sources/StashCore/ClipboardMonitor.swift`
 - Test: `Tests/StashCoreTests/ClipboardMonitorTests.swift`
 
 **Interfaces:**
+
 - Consumes: `PasteboardReading`, `ContentExtractor`, `PrivacyFilter`, `Store`.
 - Produces: `@MainActor public final class ClipboardMonitor`
   - `public static let pollInterval: TimeInterval = 0.2`
@@ -2122,6 +2150,7 @@ git commit -m "Add polling clipboard monitor with self-caused change suppression
 ### Task 9: App bundle, menu bar shell, settings persistence
 
 **Files:**
+
 - Create: `Resources/Info.plist`
 - Create: `scripts/make-app.sh`
 - Create: `Sources/StashCore/AppSettings.swift`
@@ -2130,6 +2159,7 @@ git commit -m "Add polling clipboard monitor with self-caused change suppression
 - Test: `Tests/StashCoreTests/SettingsStoreTests.swift`
 
 **Interfaces:**
+
 - Consumes: `StashPaths`, `Store`, `ImageStore`, `ClipboardMonitor`, `PrivacyFilter`.
 - Produces:
   - `public struct AppSettings: Codable, Equatable, Sendable` with `var hotkeyKeyCode: UInt32 = 9`, `var hotkeyModifiers: UInt32 = 768`, `var excludedBundleIDs: [String] = []`, `var hasShownAccessibilityExplainer: Bool = false`; `static let `default`: AppSettings`
@@ -2512,6 +2542,7 @@ Expected: prints a path ending in `Stash.app`.
 Then: `open "$(./scripts/make-app.sh)"`
 
 **Manual verification (no automated test is possible for a menu bar app):**
+
 1. A clipboard icon appears in the menu bar. **No Dock icon appears.**
 2. Copy some text in any app, wait one second, click the menu bar icon → the item count is at least 1.
 3. Copy the same text again → the count does not increase (dedupe promoting, not duplicating).
@@ -2535,6 +2566,7 @@ git commit -m "Add app bundle, menu bar shell and persisted settings"
 ### Task 10: Global hotkey and the non-activating panel
 
 **Files:**
+
 - Create: `Sources/Stash/HotkeyManager.swift`
 - Create: `Sources/Stash/PanelController.swift`
 - Modify: `Sources/Stash/StashApp.swift`
@@ -2544,6 +2576,7 @@ git commit -m "Add app bundle, menu bar shell and persisted settings"
 > **Note:** `PanelController` uses Carbon key code constants (`kVK_DownArrow`, `kVK_UpArrow`, `kVK_Return`, `kVK_Escape`) in its `installKeyMonitor` method. Add `import Carbon.HIToolbox` to `PanelController.swift`.
 
 **Interfaces:**
+
 - Consumes: `AppModel` (Task 9).
 - Produces:
   - `struct HotkeyShortcut: Equatable, Sendable` with `var keyCode: UInt32`, `var modifiers: UInt32`, `static let commandShiftV`, `static let optionCommandV`, `var displayString: String`
@@ -2928,6 +2961,7 @@ git commit -m "Add Carbon global hotkey and non-activating panel with focus capt
 ### Task 11: Paste with focus restore and the Accessibility denial path
 
 **Files:**
+
 - Create: `Sources/Stash/Paster.swift`
 - Create: `Sources/Stash/PasteCoordinator.swift`
 - Modify: `Sources/Stash/AppModel.swift`
@@ -2935,6 +2969,7 @@ git commit -m "Add Carbon global hotkey and non-activating panel with focus capt
 **No automated tests.** Synthesised keystrokes and the Accessibility permission prompt cannot be unit-tested. Verified by the manual script in Step 4.
 
 **Interfaces:**
+
 - Consumes: `PanelController`, `ClipboardMonitor`, `Store`, `SettingsStore`.
 - Produces:
   - `@MainActor enum Paster` with `static var isTrusted: Bool`, `static func promptForTrust()`, `static func openAccessibilitySettings()`, `static func synthesizeCommandV()`
@@ -3112,6 +3147,7 @@ with a temporary list:
 Run: `open "$(./scripts/make-app.sh)"`
 
 **Path A — Accessibility granted:**
+
 1. Copy three different strings in TextEdit.
 2. Click into a fresh TextEdit document, place the caret.
 3. Press ⌘⇧V, click one of the listed strings.
@@ -3120,6 +3156,7 @@ Run: `open "$(./scripts/make-app.sh)"`
 6. Copy **bold** text from TextEdit (rich text), then paste it back from the panel into a rich-text TextEdit document. Expected: the bold formatting survives. Paste the same item into a plain-text document (Format › Make Plain Text). Expected: the text arrives with formatting stripped, not empty. If either drops, the `declareTypes([.rtf, .string], owner: nil)` call is in the wrong place — it must come immediately after `clearContents()` and before any `setData`/`setString`.
 
 **Path B — Accessibility denied:**
+
 1. System Settings › Privacy & Security › Accessibility → turn **off** the toggle for Stash (or remove it).
 2. Relaunch Stash, press ⌘⇧V, click an item.
 3. Expected: the panel closes, focus returns to TextEdit, **nothing is pasted automatically**, and the item is on the clipboard — pressing ⌘V manually pastes it. No crash, no silent nothing.
@@ -3143,6 +3180,7 @@ git commit -m "Add synthesised paste with focus restore and Accessibility denial
 ### Task 12: Panel UI — search, category tabs, list, keyboard navigation
 
 **Files:**
+
 - Create: `Sources/Stash/Views/PanelBackground.swift`
 - Create: `Sources/Stash/Views/ItemRow.swift`
 - Create: `Sources/Stash/Views/PanelView.swift`
@@ -3152,6 +3190,7 @@ git commit -m "Add synthesised paste with focus restore and Accessibility denial
 **No automated tests.** Panel appearance and key handling are manual per spec §7. Verified by the script in Step 6.
 
 **Interfaces:**
+
 - Consumes: `AppModel` (Tasks 9–11).
 - Produces:
   - `struct PanelBackground: NSViewRepresentable` — an `NSVisualEffectView` with `material: .hudWindow`, `blendingMode: .behindWindow`
@@ -3443,12 +3482,14 @@ git commit -m "Add panel UI with live search, category tabs and keyboard navigat
 ### Task 13: Settings — hotkey rebinding and the exclude list
 
 **Files:**
+
 - Create: `Sources/Stash/Views/SettingsView.swift`
 - Modify: `Sources/Stash/StashApp.swift` (remove the stub `SettingsView` added in Task 9)
 
-**No automated tests** for the recorder itself (it depends on live key events); the settings *persistence* is already covered by `SettingsStoreTests` from Task 9. Verified by the script in Step 4.
+**No automated tests** for the recorder itself (it depends on live key events); the settings _persistence_ is already covered by `SettingsStoreTests` from Task 9. Verified by the script in Step 4.
 
 **Interfaces:**
+
 - Consumes: `AppModel`, `HotkeyShortcut`, `SettingsStore`.
 - Produces: `struct SettingsView: View` with `@Bindable var model: AppModel`; `struct ShortcutRecorder: NSViewRepresentable` with `let current: HotkeyShortcut`, `let onRecord: (HotkeyShortcut) -> Void`.
 
@@ -3673,6 +3714,7 @@ git commit -m "Add settings with hotkey rebinding, conflict reporting and exclud
 ### Task 14: Launch reconciliation and corrupt-database recovery
 
 **Files:**
+
 - Create: `Sources/StashCore/Reconciler.swift`
 - Create: `Sources/StashCore/StoreBootstrap.swift`
 - Modify: `Sources/Stash/AppModel.swift`
@@ -3680,6 +3722,7 @@ git commit -m "Add settings with hotkey rebinding, conflict reporting and exclud
 - Test: `Tests/StashCoreTests/StoreBootstrapTests.swift`
 
 **Interfaces:**
+
 - Consumes: `Store`, `ImageStore`, `StashPaths`.
 - Produces:
   - `public struct ReconciliationReport: Equatable, Sendable { public let removedRows: Int; public let deletedFiles: Int }`
@@ -4027,6 +4070,7 @@ git commit -m "Add launch reconciliation and corrupt-store recovery"
 ### Task 15: Liquid Glass panel material
 
 **Files:**
+
 - Modify: `Sources/Stash/Views/PanelBackground.swift`
 - Modify: `Sources/Stash/Views/PanelView.swift`
 - Modify: `Sources/Stash/PanelController.swift`
@@ -4036,6 +4080,7 @@ git commit -m "Add launch reconciliation and corrupt-store recovery"
 This is deliberately the last task and deliberately small. Everything before it works against `NSVisualEffectView`, which is the known-good primitive. This task swaps in the macOS 26 system glass material and nothing else, so if the API differs from what is written here, only this task changes.
 
 **Interfaces:**
+
 - Consumes: `PanelView`, `PanelBackground`, `PanelController`.
 - Produces: no new public API. `PanelBackground` becomes a SwiftUI view using the system glass material; `PanelController` makes the panel background transparent so the material shows through.
 
@@ -4181,3 +4226,26 @@ Checked against the spec:
 - §10 Environment — Global Constraints.
 
 Type consistency: `Store.record(_:sourceBundleID:at:)`, `Store.items(matching:kind:)`, `Store.setPinned(_:on:)`, `ImageStore.data(forFilename:)`, `ClipboardMonitor.tick(now:)`, `ClipboardMonitor.markSelfCausedChange(_:)`, `PanelController.hide(restoringFocus:)`, `HotkeyShortcut.displayString` are used with identical spelling in every task that references them.
+
+---
+
+## Session Notes — Aug 5, 2026 (ses_0325d3420ffeSLUY7OQ7u4Oo0M)
+
+### Completed this session
+
+1. **Screenshot capture bug fixed** — `ContentExtractor.pngData(from:)` now calls `PasteboardReading.image()` which uses `NSImage(pasteboard:)` as the primary decode path. `NSImage(pasteboard:)` internally uses `CGImageSource` which handles macOS 26 TIFF variants that `NSBitmapImageRep(data:)` alone rejects. Falls back to `NSBitmapImageRep(data:)` on `.tiff` and `.png` types directly.
+
+2. **Protocol seam extended** — `PasteboardReading` now includes `func image() -> NSImage?`. `SystemPasteboard.image()` calls `NSImage(pasteboard: pasteboard)`. `FakePasteboard.image()` returns `nil`.
+
+3. **PanelBackground.swift cleaned** — Simplified to a single `Color.clear` with `.glassEffect(.regular, in: .rect(cornerRadius: 16))`. Removed all duplicate code.
+
+4. **Timestamp granularity improved** — `ItemRow` now uses `.relative(presentation: .numeric)` which shows "2 mins ago" instead of "2s ago" for recent items.
+
+5. **App built and tested** — `swift build` compiles cleanly. `swift test` passes all 62 tests. `./scripts/make-app.sh` produces a launchable `Stash.app`.
+
+### Remaining work
+
+- **Divider lines** between header, category tabs, and list sections not yet rendered consistently.
+- **Close button** in panel header still uses `.thinMaterial` circle — may need visual refinement.
+- **Manual verification** of screenshot capture with actual ⌘⇧4 screenshots (automated tests use synthetic PNG data only).
+- **Plan steps 1–8 (Task 15)** are fully implemented but not yet marked complete or committed separately.

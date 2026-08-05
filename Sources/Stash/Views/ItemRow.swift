@@ -1,77 +1,183 @@
 import AppKit
-import SwiftUI
 import StashCore
+import SwiftUI
 
 struct ItemRow: View {
     let item: ClipboardItem
     let isSelected: Bool
     let imageStore: ImageStore
+    /// Drives the relative timestamp so "2 minutes ago" ages without a refresh.
+    let now: Date
     let onTogglePin: () -> Void
+
+    @State private var isHovering = false
 
     var body: some View {
         HStack(spacing: 10) {
-            icon
-                .frame(width: 28, height: 28)
+            ItemThumbnail(item: item, imageStore: imageStore, size: 34)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(preview)
                     .lineLimit(2)
-                    .font(.body)
-                HStack(spacing: 6) {
-                    if let appName = item.appName {
-                        Text(appName)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(item.lastCopiedAt, style: .relative)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+
+                metadata
             }
 
             Spacer(minLength: 8)
 
             Button(action: onTogglePin) {
                 Image(systemName: item.isPinned ? "pin.fill" : "pin")
+                    .font(.system(size: 11, weight: .medium))
+                    .rotationEffect(.degrees(item.isPinned ? 0 : 45))
             }
             .buttonStyle(.plain)
             .foregroundStyle(item.isPinned ? Color.accentColor : Color.secondary)
+            .opacity(item.isPinned || isHovering ? 1 : 0)
             .help(item.isPinned ? "Unpin" : "Pin (exempt from the 500-item cap)")
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(isSelected ? Color.accentColor.opacity(0.25) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 8))
+        .background(background)
         .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+    }
+
+    @ViewBuilder
+    private var background: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        if isSelected {
+            shape.fill(Color.accentColor.opacity(0.85))
+        } else if isHovering {
+            shape.fill(Color.primary.opacity(0.07))
+        } else {
+            shape.fill(Color.clear)
+        }
+    }
+
+    private var metadata: some View {
+        HStack(spacing: 5) {
+            if let icon = item.appIcon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 11, height: 11)
+            }
+            if let appName = item.appName {
+                Text(appName)
+            }
+            Text("·")
+            Text(item.lastCopiedAt, format: .relative(presentation: .numeric))
+            if let detail = kindDetail {
+                Text("·")
+                Text(detail)
+            }
+            if item.hasFormatting {
+                Image(systemName: "textformat")
+                    .help("Keeps its formatting when pasted")
+            }
+        }
+        .font(.system(size: 10))
+        .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
+        .lineLimit(1)
+        // The whole strip is redrawn when `now` advances, which is what makes the
+        // relative timestamp tick instead of freezing at its first rendered value.
+        .id(now)
+    }
+
+    /// The one extra fact worth a row: image dimensions, file count, link host.
+    private var kindDetail: String? {
+        switch item.kind {
+        case .image:
+            guard let filename = item.imageFilename,
+                  let size = ThumbnailCache.shared.pixelSize(forFilename: filename, in: imageStore)
+            else { return nil }
+            return "\(Int(size.width)) × \(Int(size.height))"
+        case .file:
+            let count = item.filePaths.count
+            return count == 1 ? "1 file" : "\(count) files"
+        case .link:
+            return URL(string: item.text ?? "")?.host()
+        case .text, .color:
+            return nil
+        }
     }
 
     private var preview: String {
         switch item.kind {
-        case .image: "Image"
-        case .text, .richText:
-            (item.text ?? "")
+        case .image:
+            return "Image"
+        case .file:
+            return item.filePaths
+                .map { URL(fileURLWithPath: $0).lastPathComponent }
+                .joined(separator: ", ")
+        case .text, .link, .color:
+            return (item.text ?? "")
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
+}
+
+/// The leading badge: a real thumbnail for images, a colour swatch for colours,
+/// the source-app-agnostic kind glyph for everything else.
+struct ItemThumbnail: View {
+    let item: ClipboardItem
+    let imageStore: ImageStore
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            switch item.kind {
+            case .image:
+                imageBadge
+            case .color:
+                colorBadge
+            case .text, .link, .file:
+                glyphBadge
+            }
+        }
+        .frame(width: size, height: size)
+    }
 
     @ViewBuilder
-    private var icon: some View {
-        if item.kind == .image,
-           let filename = item.imageFilename,
-           let data = imageStore.data(forFilename: filename),
-           let nsImage = NSImage(data: data) {
-            Image(nsImage: nsImage)
+    private var imageBadge: some View {
+        if let filename = item.imageFilename,
+           let thumbnail = ThumbnailCache.shared.thumbnail(forFilename: filename, in: imageStore)
+        {
+            Image(nsImage: thumbnail)
                 .resizable()
-                .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-        } else if item.kind == .image {
-            // Spec §6: a row whose image file is missing renders a placeholder.
-            Image(systemName: "photo.badge.exclamationmark")
-                .foregroundStyle(.secondary)
+                .aspectRatio(contentMode: .fill)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         } else {
-            Image(systemName: item.kind == .richText ? "textformat" : "text.alignleft")
-                .foregroundStyle(.secondary)
+            // Spec §6: a row whose image file is missing renders a placeholder.
+            glyph("photo.badge.exclamationmark")
         }
+    }
+
+    @ViewBuilder
+    private var colorBadge: some View {
+        let swatch = item.colorHex.flatMap { NSColor(hexString: $0) }.map(Color.init(nsColor:))
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(swatch ?? Color.secondary.opacity(0.2))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+            )
+    }
+
+    private var glyphBadge: some View {
+        glyph(item.kind.symbolName)
+    }
+
+    private func glyph(_ name: String) -> some View {
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(Color.primary.opacity(0.07))
+            .overlay(
+                Image(systemName: name)
+                    .font(.system(size: size * 0.42, weight: .regular))
+                    .foregroundStyle(.secondary)
+            )
     }
 }

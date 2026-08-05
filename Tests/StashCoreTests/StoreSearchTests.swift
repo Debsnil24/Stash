@@ -8,7 +8,7 @@ private func makeSearchStore() throws -> (Store, URL) {
     let images = try ImageStore(directory: dir.appending(path: "images"))
     let store = Store(container: try Store.inMemoryContainer(), imageStore: images)
     try store.record(.text("Hello World"), sourceBundleID: nil, at: Date(timeIntervalSince1970: 1))
-    try store.record(.richText(rtf: Fixtures.sampleRTF, plain: "Hello rich world"),
+    try store.record(.text("Hello rich world", rtf: Fixtures.sampleRTF),
                      sourceBundleID: nil, at: Date(timeIntervalSince1970: 2))
     try store.record(.image(png: Fixtures.onePixelPNG), sourceBundleID: nil,
                      at: Date(timeIntervalSince1970: 3))
@@ -26,7 +26,7 @@ private func makeSearchStore() throws -> (Store, URL) {
 }
 
 @MainActor
-@Test func searchIsCaseInsensitiveAndMatchesPlainTextOfRichText() throws {
+@Test func searchIsCaseInsensitiveAndMatchesThePlainTextOfFormattedItems() throws {
     let (store, dir) = try makeSearchStore()
     defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -41,8 +41,9 @@ private func makeSearchStore() throws -> (Store, URL) {
     defer { try? FileManager.default.removeItem(at: dir) }
 
     #expect(try store.items(matching: "", kind: .image).count == 1)
-    #expect(try store.items(matching: "", kind: .richText).count == 1)
-    #expect(try store.items(matching: "", kind: .text).count == 1)
+    // Both text rows are `.text` now — one of them simply carries formatting.
+    #expect(try store.items(matching: "", kind: .text).count == 2)
+    #expect(try store.items(matching: "", kind: .link).isEmpty)
 }
 
 @MainActor
@@ -50,7 +51,7 @@ private func makeSearchStore() throws -> (Store, URL) {
     let (store, dir) = try makeSearchStore()
     defer { try? FileManager.default.removeItem(at: dir) }
 
-    #expect(try store.items(matching: "world", kind: .text).count == 1)
+    #expect(try store.items(matching: "world", kind: .text).count == 2)
     #expect(try store.items(matching: "nothing", kind: .text).isEmpty)
 }
 

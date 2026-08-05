@@ -1,33 +1,44 @@
-import SwiftUI
 import StashCore
+import SwiftUI
 
 struct PanelView: View {
     @Bindable var model: AppModel
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            categoryTabs
-            Divider()
-            list
-            if let message = model.statusMessage {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
+        // One timeline for the whole panel drives every relative timestamp, instead
+        // of each row owning a timer.
+        TimelineView(.periodic(from: .now, by: 30)) { timeline in
+            VStack(spacing: 0) {
+                header
+                Divider().opacity(0.5)
+                categoryChips
+                Divider().opacity(0.5)
+
+                HSplitLayout {
+                    listOrEmptyState(now: timeline.date)
+                } detail: {
+                    PreviewPane(item: model.selectedItem, imageStore: model.store.imageStore)
+                }
+
+                Divider().opacity(0.5)
+                shortcutBar
+
+                if let message = model.statusMessage {
+                    statusBar(message)
+                }
             }
         }
-        .background(PanelBackground().ignoresSafeArea())
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .background(PanelBackground())
         .onAppear {
             searchFocused = true
             model.panel.installKeyMonitor(
                 onDown: { model.moveSelection(by: 1) },
                 onUp: { model.moveSelection(by: -1) },
                 onReturn: { model.pasteSelected() },
-                onEscape: { model.panel.hide(restoringFocus: true) }
+                onEscape: { model.escape() },
+                onDelete: { model.deleteSelected() },
+                onNumber: { model.pasteRow(at: $0 - 1) }
             )
         }
         .onDisappear { model.panel.uninstallKeyMonitor() }
@@ -37,7 +48,11 @@ struct PanelView: View {
             "Grant Accessibility to paste automatically",
             isPresented: Binding(
                 get: { model.accessibilityExplainer != nil },
-                set: { if !$0 { model.accessibilityExplainer = nil } }
+                set: {
+                    if !$0 {
+                        model.accessibilityExplainer = nil
+                    }
+                }
             )
         ) {
             Button("Open System Settings") { Paster.openAccessibilitySettings() }
@@ -47,48 +62,102 @@ struct PanelView: View {
         }
     }
 
+    // MARK: - Header
+
     private var header: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+
+            TextField("Search", text: $model.searchText)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .font(.system(size: 14))
+
+            if !model.searchText.isEmpty {
+                Text(model.items.count == 1 ? "1 result" : "\(model.items.count) results")
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
-                    .frame(width: 20)
-                TextField("Search", text: $model.searchText)
-                    .textFieldStyle(.plain)
-                    .focused($searchFocused)
-                    .font(.body)
+                    .transition(.opacity)
+
+                Button {
+                    model.searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
             }
-            .padding(.leading, 12)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .animation(.easeOut(duration: 0.12), value: model.searchText.isEmpty)
+    }
+
+    // MARK: - Categories
+
+    /// A scrolling chip row rather than a segmented control: six categories do not
+    /// fit a segmented picker at this width, and chips can carry counts.
+    private var categoryChips: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                chip(title: "All", symbol: "square.grid.2x2", kind: nil)
+                ForEach(ItemKind.allCases, id: \.self) { kind in
+                    chip(title: kind.displayName, symbol: kind.symbolName, kind: kind)
+                }
+            }
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
+        }
+        .scrollIndicators(.never)
+    }
 
-            Spacer()
+    private func chip(title: String, symbol: String, kind: ItemKind?) -> some View {
+        let isActive = model.kindFilter == kind
+        let count = model.count(of: kind)
 
-            Button(action: { model.panel.hide(restoringFocus: true) }) {
-                Image(systemName: "xmark")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 22, height: 22)
-                    .background(.thinMaterial, in: Circle())
+        return Button {
+            model.kindFilter = kind
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10))
+                Text(title)
+                    .font(.system(size: 11, weight: isActive ? .semibold : .regular))
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(isActive ? Color.white.opacity(0.7) : Color.secondary)
+                }
             }
-            .buttonStyle(.plain)
-            .padding(.trailing, 10)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                Capsule().fill(isActive ? Color.accentColor : Color.primary.opacity(0.07))
+            )
+            .foregroundStyle(isActive ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+        // An empty category is still shown, but dimmed, so the set of chips does not
+        // reshuffle under the pointer as history changes.
+        .opacity(count == 0 && !isActive ? 0.45 : 1)
+    }
+
+    // MARK: - List
+
+    @ViewBuilder
+    private func listOrEmptyState(now: Date) -> some View {
+        if model.items.isEmpty {
+            emptyState
+        } else {
+            list(now: now)
         }
     }
 
-    private var categoryTabs: some View {
-        Picker("", selection: $model.kindFilter) {
-            Text("All").tag(ItemKind?.none)
-            ForEach(ItemKind.allCases, id: \.self) { kind in
-                Text(kind.displayName).tag(ItemKind?.some(kind))
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-    }
-
-    private var list: some View {
+    private func list(now: Date) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -97,22 +166,144 @@ struct PanelView: View {
                             item: item,
                             isSelected: index == model.selectedIndex,
                             imageStore: model.store.imageStore,
+                            now: now,
                             onTogglePin: { model.togglePin(item) }
                         )
-                        .id(index)
-                        .onTapGesture { model.selectedIndex = index; model.paste(item) }
+                        // Keyed by identity, not by index: indices shift when the
+                        // filter or the search changes, which sent `scrollTo` to the
+                        // wrong row.
+                        .id(item.persistentModelID)
+                        .onTapGesture { model.selectedIndex = index }
+                        .simultaneousGesture(
+                            TapGesture(count: 2).onEnded { model.paste(item) }
+                        )
                         .contextMenu {
+                            Button("Paste") { model.paste(item) }
                             Button(item.isPinned ? "Unpin" : "Pin") { model.togglePin(item) }
+                            Divider()
                             Button("Delete", role: .destructive) { model.delete(item) }
                         }
                     }
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.vertical, 6)
             }
             .onChange(of: model.selectedIndex) { _, index in
-                proxy.scrollTo(index, anchor: .center)
+                guard model.items.indices.contains(index) else { return }
+                withAnimation(.easeOut(duration: 0.12)) {
+                    proxy.scrollTo(model.items[index].persistentModelID, anchor: .center)
+                }
             }
         }
+        .animation(.easeOut(duration: 0.15), value: model.items.count)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 7) {
+            Image(systemName: emptyStateSymbol)
+                .font(.system(size: 26, weight: .light))
+            Text(emptyStateTitle)
+                .font(.system(size: 12, weight: .medium))
+            Text(emptyStateDetail)
+                .font(.system(size: 11))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.tertiary)
+        }
+        .foregroundStyle(.secondary)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptyStateSymbol: String {
+        if !model.searchText.isEmpty { return "magnifyingglass" }
+        return model.kindFilter?.symbolName ?? "tray"
+    }
+
+    private var emptyStateTitle: String {
+        if !model.searchText.isEmpty { return "No matches" }
+        if let kind = model.kindFilter { return "No \(kind.displayName.lowercased()) yet" }
+        return "Nothing copied yet"
+    }
+
+    private var emptyStateDetail: String {
+        if !model.searchText.isEmpty { return "Nothing in your history matches “\(model.searchText)”." }
+        if model.kindFilter != nil { return "Items land here as soon as you copy one." }
+        return "Copy something and it will appear here."
+    }
+
+    // MARK: - Shortcuts
+
+    /// A single click now only selects — the preview pane is the point of selecting —
+    /// so the ways to actually paste need to be visible.
+    private var shortcutBar: some View {
+        HStack(spacing: 12) {
+            hint("↩", "Paste")
+            hint("⌘1–9", "Paste row")
+            hint("↑↓", "Move")
+            hint("⌘⌫", "Delete")
+            Spacer(minLength: 0)
+            hint("esc", "Close")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+    }
+
+    private func hint(_ keys: String, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(keys)
+                .font(.system(size: 9, weight: .medium, design: .rounded))
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Color.primary.opacity(0.08)))
+            Text(label)
+                .font(.system(size: 10))
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    // MARK: - Status
+
+    private func statusBar(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.orange)
+            Text(message)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+            Button {
+                model.statusMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.orange.opacity(0.08))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// A fixed-width list beside a flexible detail pane. `HSplitView` would let the user
+/// drag the divider to zero, and `NavigationSplitView` brings a sidebar chrome this
+/// panel does not want.
+private struct HSplitLayout<Primary: View, Detail: View>: View {
+    @ViewBuilder let primary: Primary
+    @ViewBuilder let detail: Detail
+
+    var body: some View {
+        HStack(spacing: 0) {
+            primary
+                .frame(width: 330)
+            Divider().opacity(0.5)
+            detail
+        }
+        .frame(maxHeight: .infinity)
     }
 }

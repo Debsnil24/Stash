@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
-import Testing
 @testable import StashCore
+import Testing
 
 @MainActor
 @Test func extractsPlainText() {
@@ -12,23 +12,83 @@ import Testing
 }
 
 @MainActor
-@Test func prefersRichTextOverPlainText() {
+@Test func formattingIsAttachedToTextRatherThanBecomingItsOwnCategory() {
     let pasteboard = FakePasteboard()
     pasteboard.set([
         .string: Data(Fixtures.sampleRTFPlainText.utf8),
         .rtf: Fixtures.sampleRTF,
     ])
 
-    let result = ContentExtractor.extract(from: pasteboard)
-    #expect(result == .captured(.richText(rtf: Fixtures.sampleRTF, plain: Fixtures.sampleRTFPlainText)))
+    guard case let .captured(content) = ContentExtractor.extract(from: pasteboard) else {
+        Issue.record("expected a capture")
+        return
+    }
+    #expect(content.kind == .text)
+    #expect(content.previewText == Fixtures.sampleRTFPlainText)
+    #expect(content.rtfData == Fixtures.sampleRTF)
 }
 
 @MainActor
-@Test func prefersImageOverEverythingElse() {
+@Test func htmlDoesNotHijackAPlainTextCopy() {
+    // Browsers, Slack and editors put `public.html` on the pasteboard for essentially
+    // every copy. Reading HTML before plain text funnelled the whole history into one
+    // category; the plain string must win, with the HTML kept only as formatting.
     let pasteboard = FakePasteboard()
     pasteboard.set([
-        .string: Data("ignored".utf8),
-        .rtf: Fixtures.sampleRTF,
+        .string: Data("Bold thing".utf8),
+        .html: Data("<p><b>Bold thing</b></p>".utf8),
+    ])
+
+    guard case let .captured(content) = ContentExtractor.extract(from: pasteboard) else {
+        Issue.record("expected a capture")
+        return
+    }
+    #expect(content.kind == .text)
+    #expect(content.previewText == "Bold thing")
+    #expect(content.rtfData != nil)
+}
+
+@MainActor
+@Test func oversizedHTMLIsCapturedAsPlainTextWithoutConversion() {
+    let pasteboard = FakePasteboard()
+    let huge = "<p>" + String(repeating: "x", count: ContentExtractor.maxHTMLConversionBytes) + "</p>"
+    pasteboard.set([
+        .string: Data("short plain".utf8),
+        .html: Data(huge.utf8),
+    ])
+
+    guard case let .captured(content) = ContentExtractor.extract(from: pasteboard) else {
+        Issue.record("expected a capture")
+        return
+    }
+    #expect(content.kind == .text)
+    #expect(content.rtfData == nil)
+}
+
+@MainActor
+@Test func textIsPreferredOverImage() {
+    let pasteboard = FakePasteboard()
+    pasteboard.set([
+        .string: Data("screenshot text".utf8),
+        .png: Fixtures.onePixelPNG,
+    ])
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .captured(.text("screenshot text")))
+
+    // Image is captured only when no plain text is available.
+    let imageOnly = FakePasteboard()
+    imageOnly.set([.png: Fixtures.onePixelPNG])
+
+    #expect(ContentExtractor.extract(from: imageOnly) == .captured(.image(png: Fixtures.onePixelPNG)))
+}
+
+@MainActor
+@Test func htmlOnlyImageCopyIsCapturedAsAnImage() {
+    // An <img> copied from a page carries HTML (alt text at best) and no plain text.
+    // It must not be filed as text.
+    let pasteboard = FakePasteboard()
+    pasteboard.set([
+        .html: Data("<img src=\"x.png\" alt=\"\">".utf8),
         .png: Fixtures.onePixelPNG,
     ])
 
@@ -36,32 +96,100 @@ import Testing
 }
 
 @MainActor
-@Test func htmlWithoutRTFIsCapturedAsRichText() {
-    let pasteboard = FakePasteboard()
-    pasteboard.set([
-        .string: Data("Bold thing".utf8),
-        .html: Data("<p><b>Bold thing</b></p>".utf8),
-    ])
-
-    guard case .captured(let content) = ContentExtractor.extract(from: pasteboard),
-          case .richText(_, let plain) = content.payload else {
-        Issue.record("expected HTML to be captured as rich text")
-        return
-    }
-    #expect(plain.contains("Bold thing"))
-}
-
-@MainActor
-@Test func rtfWinsOverHTMLWhenBothArePresent() {
+@Test func rtfWinsOverHTMLAsTheFormattingFlavour() {
     let pasteboard = FakePasteboard()
     pasteboard.set([
         .rtf: Fixtures.sampleRTF,
         .html: Data("<p>different</p>".utf8),
     ])
 
-    #expect(ContentExtractor.extract(from: pasteboard)
-            == .captured(.richText(rtf: Fixtures.sampleRTF, plain: Fixtures.sampleRTFPlainText)))
+    guard case let .captured(content) = ContentExtractor.extract(from: pasteboard) else {
+        Issue.record("expected a capture")
+        return
+    }
+    #expect(content.rtfData == Fixtures.sampleRTF)
+    #expect(content.previewText == Fixtures.sampleRTFPlainText)
 }
+
+// MARK: - Links
+
+@MainActor
+@Test func urlsAreCapturedAsLinks() {
+    let pasteboard = FakePasteboard()
+    pasteboard.setText("https://example.com/page?q=1")
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .captured(.link("https://example.com/page?q=1")))
+}
+
+@MainActor
+@Test func schemelessHostsAreLinksToo() {
+    let pasteboard = FakePasteboard()
+    pasteboard.setText("www.example.com")
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .captured(.link("www.example.com")))
+}
+
+@Test func linkDetectionIsStrict() {
+    #expect(ContentExtractor.isLink("https://example.com"))
+    #expect(ContentExtractor.isLink("mailto:someone@example.com"))
+    #expect(ContentExtractor.isLink("example.com/a/b"))
+
+    // A sentence that merely contains a link is still text.
+    #expect(!ContentExtractor.isLink("see https://example.com for more"))
+    #expect(!ContentExtractor.isLink("hello"))
+    #expect(!ContentExtractor.isLink("3.14"))
+    #expect(!ContentExtractor.isLink("file:///etc/hosts"))
+    #expect(!ContentExtractor.isLink(""))
+}
+
+// MARK: - Colors
+
+@MainActor
+@Test func hexStringsAreCapturedAsColors() {
+    let pasteboard = FakePasteboard()
+    pasteboard.setText("#ff00aa")
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .captured(.color(hex: "#FF00AA")))
+}
+
+@MainActor
+@Test func shortHexIsExpanded() {
+    let pasteboard = FakePasteboard()
+    pasteboard.setText("#f0a")
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .captured(.color(hex: "#FF00AA")))
+}
+
+@MainActor
+@Test func aRealColorOnThePasteboardIsCaptured() {
+    let pasteboard = FakePasteboard()
+    pasteboard.setColor(NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .captured(.color(hex: "#FF0000")))
+}
+
+@Test func hexParsingRejectsNonColors() {
+    #expect(ContentExtractor.hexString(fromLiteral: "#abcdef") == "#ABCDEF")
+    #expect(ContentExtractor.hexString(fromLiteral: "abcdef") == "#ABCDEF")
+    #expect(ContentExtractor.hexString(fromLiteral: "#12345") == nil)
+    #expect(ContentExtractor.hexString(fromLiteral: "#gggggg") == nil)
+    #expect(ContentExtractor.hexString(fromLiteral: "hello") == nil)
+}
+
+// MARK: - Files
+
+@MainActor
+@Test func fileURLsBeatThePlainTextPathTheyComeWith() {
+    // A Finder copy puts the path on as a string as well; the file identity is the
+    // more useful of the two.
+    let pasteboard = FakePasteboard()
+    pasteboard.setFiles(["/tmp/one.txt", "/tmp/two.txt"])
+
+    #expect(ContentExtractor.extract(from: pasteboard)
+        == .captured(.file(paths: ["/tmp/one.txt", "/tmp/two.txt"])))
+}
+
+// MARK: - Empty and oversized
 
 @MainActor
 @Test func emptyPasteboardYieldsEmpty() {
@@ -96,10 +224,23 @@ import Testing
     let pasteboard = FakePasteboard()
     pasteboard.set([.tiff: tiff])
 
-    guard case .captured(let content) = ContentExtractor.extract(from: pasteboard),
-          case .image(let png) = content.payload else {
+    guard case let .captured(content) = ContentExtractor.extract(from: pasteboard),
+          case let .image(png) = content.payload
+    else {
         Issue.record("expected an image capture")
         return
     }
-    #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))   // PNG magic number
+    #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47])) // PNG magic number
+}
+
+// MARK: - Dedupe
+
+@MainActor
+@Test func sameTextCopiedPlainAndFormattedDedupesToOneHash() {
+    // HTML→RTF conversion is not byte-stable, so hashing the RTF produced duplicate
+    // rows for content the user considers identical.
+    let plain = CapturedContent.text("Bold thing")
+    let formatted = CapturedContent.text("Bold thing", rtf: Fixtures.sampleRTF)
+
+    #expect(plain.contentHash == formatted.contentHash)
 }

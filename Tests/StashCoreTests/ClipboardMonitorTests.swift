@@ -36,7 +36,7 @@ private struct Harness {
     harness.pasteboard.setText("hello")
     let outcome = harness.monitor.tick(now: Date(timeIntervalSince1970: 1))
 
-    #expect(outcome == .recorded(hash: ContentHasher.hash("hello")))
+    #expect(outcome == .recorded(hash: CapturedContent.text("hello").contentHash))
     #expect(try harness.store.allItems().count == 1)
 }
 
@@ -67,7 +67,7 @@ private struct Harness {
     // A genuinely new copy afterwards is recorded normally.
     harness.pasteboard.setText("typed by hand")
     #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 2))
-            == .recorded(hash: ContentHasher.hash("typed by hand")))
+            == .recorded(hash: CapturedContent.text("typed by hand").contentHash))
 }
 
 @MainActor

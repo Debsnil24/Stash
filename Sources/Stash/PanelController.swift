@@ -21,10 +21,26 @@ final class PanelController: NSObject, NSWindowDelegate {
     func installKeyMonitor(onDown: @escaping @MainActor () -> Void,
                            onUp: @escaping @MainActor () -> Void,
                            onReturn: @escaping @MainActor () -> Void,
-                           onEscape: @escaping @MainActor () -> Void) {
+                           onEscape: @escaping @MainActor () -> Void,
+                           onDelete: @escaping @MainActor () -> Void = {},
+                           onNumber: @escaping @MainActor (Int) -> Void = { _ in }) {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard self != nil else { return event }
+
+            // ⌘1–⌘9 pastes the nth row without leaving the search field.
+            if event.modifierFlags.contains(.command),
+               let digit = Self.digit(for: Int(event.keyCode))
+            {
+                onNumber(digit)
+                return nil
+            }
+            // ⌘⌫ deletes the selection. Plain ⌫ has to keep editing the search field.
+            if event.modifierFlags.contains(.command), Int(event.keyCode) == kVK_Delete {
+                onDelete()
+                return nil
+            }
+
             switch Int(event.keyCode) {
             case kVK_DownArrow: onDown(); return nil
             case kVK_UpArrow: onUp(); return nil
@@ -32,6 +48,21 @@ final class PanelController: NSObject, NSWindowDelegate {
             case kVK_Escape: onEscape(); return nil
             default: return event
             }
+        }
+    }
+
+    private static func digit(for keyCode: Int) -> Int? {
+        switch keyCode {
+        case kVK_ANSI_1: 1
+        case kVK_ANSI_2: 2
+        case kVK_ANSI_3: 3
+        case kVK_ANSI_4: 4
+        case kVK_ANSI_5: 5
+        case kVK_ANSI_6: 6
+        case kVK_ANSI_7: 7
+        case kVK_ANSI_8: 8
+        case kVK_ANSI_9: 9
+        default: nil
         }
     }
 
@@ -44,8 +75,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     override init() {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 460),
-            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
+            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -54,6 +85,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.title = "Stash"
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
+        // `.titled` is required for the panel to take key focus, but it also brings the
+        // traffic lights, which sat on top of the search field next to the app's own
+        // close button. Hiding them leaves the focus behaviour and drops the chrome.
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            panel.standardWindowButton(button)?.isHidden = true
+        }
+        panel.minSize = NSSize(width: 640, height: 380)
         panel.isMovableByWindowBackground = true
         panel.isFloatingPanel = true
         panel.isOpaque = false
@@ -68,7 +106,12 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func setContent(_ view: some View) {
-        panel.contentView = NSHostingView(rootView: view)
+        let hosting = NSHostingView(rootView: view)
+        // `.fullSizeContentView` lets the content *draw* under the hidden titlebar, but
+        // SwiftUI still reserves a ~28 pt top safe-area inset for it, which left an empty
+        // band above the search field. The panel has no titlebar to avoid.
+        hosting.safeAreaRegions = []
+        panel.contentView = hosting
     }
 
     func toggle() {

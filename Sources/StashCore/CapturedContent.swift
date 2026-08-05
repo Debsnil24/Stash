@@ -4,9 +4,15 @@ import Foundation
 /// no database, hashable by content so dedupe is decided before anything is written.
 public struct CapturedContent: Equatable, Sendable {
     public enum Payload: Equatable, Sendable {
-        case text(String)
-        case richText(rtf: Data, plain: String)
+        /// `rtf` is the formatting carried alongside the text, when the source offered
+        /// any. It never changes the category — a bolded sentence is still Text.
+        case text(String, rtf: Data?)
+        case link(String, rtf: Data?)
         case image(png: Data)
+        /// Absolute file paths, in pasteboard order.
+        case file(paths: [String])
+        /// `#RRGGBB` or `#RRGGBBAA`, uppercase.
+        case color(hex: String)
     }
 
     public let payload: Payload
@@ -17,34 +23,60 @@ public struct CapturedContent: Equatable, Sendable {
         self.contentHash = contentHash
     }
 
-    public static func text(_ value: String) -> CapturedContent {
-        CapturedContent(payload: .text(value), contentHash: ContentHasher.hash(value))
+    /// Text hashes on the plain string, never on the RTF bytes. HTML→RTF conversion
+    /// is not byte-stable across copies of the same selection, so hashing the RTF
+    /// produced duplicate rows for content the user considers identical.
+    public static func text(_ value: String, rtf: Data? = nil) -> CapturedContent {
+        CapturedContent(payload: .text(value, rtf: rtf), contentHash: ContentHasher.hash("text:" + value))
     }
 
-    /// Rich text hashes on the RTF bytes: two snippets with identical plain text but
-    /// different formatting are genuinely different clipboard items.
-    public static func richText(rtf: Data, plain: String) -> CapturedContent {
-        CapturedContent(payload: .richText(rtf: rtf, plain: plain), contentHash: ContentHasher.hash(rtf))
+    public static func link(_ url: String, rtf: Data? = nil) -> CapturedContent {
+        CapturedContent(payload: .link(url, rtf: rtf), contentHash: ContentHasher.hash("link:" + url))
     }
 
     public static func image(png: Data) -> CapturedContent {
         CapturedContent(payload: .image(png: png), contentHash: ContentHasher.hash(png))
     }
 
+    public static func file(paths: [String]) -> CapturedContent {
+        CapturedContent(
+            payload: .file(paths: paths),
+            contentHash: ContentHasher.hash("file:" + paths.joined(separator: "\n"))
+        )
+    }
+
+    public static func color(hex: String) -> CapturedContent {
+        let normalized = hex.uppercased()
+        return CapturedContent(payload: .color(hex: normalized), contentHash: ContentHasher.hash("color:" + normalized))
+    }
+
     public var kind: ItemKind {
         switch payload {
         case .text: .text
-        case .richText: .richText
+        case .link: .link
         case .image: .image
+        case .file: .file
+        case .color: .color
         }
     }
 
-    /// Text used for search and for the row preview. Images have none.
+    /// Formatting attached to a text or link item, if the source provided any.
+    public var rtfData: Data? {
+        switch payload {
+        case .text(_, let rtf), .link(_, let rtf): rtf
+        case .image, .file, .color: nil
+        }
+    }
+
+    /// The string persisted in `ClipboardItem.text`. Drives search and the row preview.
+    /// Images have none — their bytes live in the `ImageStore`.
     public var previewText: String? {
         switch payload {
-        case .text(let value): value
-        case .richText(_, let plain): plain
+        case .text(let value, _): value
+        case .link(let url, _): url
         case .image: nil
+        case .file(let paths): paths.joined(separator: "\n")
+        case .color(let hex): hex
         }
     }
 }

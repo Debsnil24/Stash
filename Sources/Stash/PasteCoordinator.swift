@@ -22,6 +22,10 @@ final class PasteCoordinator {
         self.panel = panel
     }
 
+    /// When true, formatted items are written as plain text only. The RTF stays in
+    /// history — this changes what goes out, not what is kept.
+    var pasteAsPlainText = false
+
     @discardableResult
     func paste(_ item: ClipboardItem, imageStore: ImageStore) -> PasteOutcome {
         write(item, imageStore: imageStore)
@@ -38,24 +42,61 @@ final class PasteCoordinator {
         return .pasted
     }
 
+    /// Every branch declares its types before writing. `NSPasteboard` rejects a
+    /// `setString`/`setData` for a type that was not declared after `clearContents()`,
+    /// which previously made plain-text and image pastes fail silently.
     private func write(_ item: ClipboardItem, imageStore: ImageStore) {
         pasteboard.clearContents()
         switch item.kind {
-        case .text:
-            pasteboard.setString(item.text ?? "", forType: .string)
-        case .richText:
-            // Declare both types up front — some receivers only see the first type
-            // written after `clearContents()`.
-            pasteboard.declareTypes([.rtf, .string], owner: nil)
-            if let rtf = item.rtfData {
-                pasteboard.setData(rtf, forType: .rtf)
+        case .text, .link:
+            let rtfData = pasteAsPlainText ? nil : item.rtfData
+            var types: [NSPasteboard.PasteboardType] = []
+            if rtfData != nil { types.append(.rtf) }
+            if item.kind == .link { types.append(.URL) }
+            types.append(.string)
+            pasteboard.declareTypes(types, owner: nil)
+
+            if let rtfData {
+                pasteboard.setData(rtfData, forType: .rtf)
             }
-            // Plain text alongside RTF, so apps that cannot take RTF still paste something.
-            pasteboard.setString(item.text ?? "", forType: .string)
+            let value = item.text ?? ""
+            if item.kind == .link {
+                // `.URL` as well as plain text, so receivers that expect a link
+                // (browsers, Mail, note apps) get one instead of a string.
+                pasteboard.setString(value, forType: .URL)
+            }
+            // Plain text alongside everything else, so apps that take only strings
+            // still paste something.
+            pasteboard.setString(value, forType: .string)
+
         case .image:
+            pasteboard.declareTypes([.png], owner: nil)
             if let filename = item.imageFilename, let png = imageStore.data(forFilename: filename) {
                 pasteboard.setData(png, forType: .png)
             }
+
+        case .file:
+            // One pasteboard item per file, which is what Finder and open panels
+            // expect for a multi-file paste. `writeObjects` declares the types, so
+            // the legacy `declareTypes`/`setString` pair must not be mixed in here.
+            let items = item.filePaths.map { path -> NSPasteboardItem in
+                let pbItem = NSPasteboardItem()
+                pbItem.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
+                pbItem.setString(path, forType: .string)
+                return pbItem
+            }
+            pasteboard.writeObjects(items)
+
+        case .color:
+            let hex = item.text ?? ""
+            let pbItem = NSPasteboardItem()
+            pbItem.setString(hex, forType: .string)
+            if let color = NSColor(hexString: hex),
+               let data = color.pasteboardPropertyList(forType: .color) as? Data
+            {
+                pbItem.setData(data, forType: .color)
+            }
+            pasteboard.writeObjects([pbItem])
         }
     }
 }

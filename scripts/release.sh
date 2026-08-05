@@ -1,0 +1,77 @@
+#!/bin/bash
+# Builds a release Stash.app, packages it as a DMG, and (when a Developer ID identity
+# and notarytool credentials exist) notarises and staples it.
+#
+#   scripts/release.sh 1.0.0
+#
+# Without a Developer ID the DMG still works — colleagues right-click → Open once, or
+# run the xattr command the README documents. Notarisation is skipped, not faked.
+set -euo pipefail
+
+VERSION="${1:-}"
+if [[ -z "$VERSION" ]]; then
+  echo "usage: scripts/release.sh <version>   e.g. scripts/release.sh 1.0.0" >&2
+  exit 1
+fi
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "version must be MAJOR.MINOR.PATCH, got '$VERSION'" >&2
+  exit 1
+fi
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+DIST="$ROOT/dist"
+DMG="$DIST/Stash-$VERSION.dmg"
+
+# Stamp the version into the bundle's Info.plist. The source plist stays the record
+# of what the last release was, so the tag and the About pane cannot disagree.
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" Resources/Info.plist
+BUILD="$(( $(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Resources/Info.plist) + 1 ))"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" Resources/Info.plist
+echo "==> Version $VERSION (build $BUILD)"
+
+echo "==> Testing"
+swift test
+
+APP="$("$ROOT/scripts/make-app.sh" release | tail -1)"
+echo "==> Built $APP"
+
+# Stage a folder with the app and an Applications symlink, so the DMG opens as the
+# familiar drag-to-install window.
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+cp -R "$APP" "$STAGE/Stash.app"
+ln -s /Applications "$STAGE/Applications"
+
+mkdir -p "$DIST"
+rm -f "$DMG"
+hdiutil create \
+  -volname "Stash $VERSION" \
+  -srcfolder "$STAGE" \
+  -ov -format UDZO \
+  "$DMG" >/dev/null
+echo "==> Packaged $DMG"
+
+# Notarisation, only when it can actually succeed. `notarytool` needs a stored
+# keychain profile: xcrun notarytool store-credentials stash-notary --apple-id ... \
+#   --team-id ... --password <app-specific-password>
+IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+  | grep "Developer ID Application" | head -1 || true)"
+
+if [[ -n "$IDENTITY" ]] && xcrun notarytool history --keychain-profile stash-notary >/dev/null 2>&1; then
+  echo "==> Notarising"
+  xcrun notarytool submit "$DMG" --keychain-profile stash-notary --wait
+  xcrun stapler staple "$DMG"
+  echo "==> Notarised and stapled"
+else
+  echo "==> Skipping notarisation (no Developer ID identity or no 'stash-notary' profile)"
+  echo "    The DMG is ad-hoc signed. First launch on another Mac needs right-click → Open."
+fi
+
+shasum -a 256 "$DMG"
+echo
+echo "Next:"
+echo "  git add -A && git commit -m \"Release $VERSION\""
+echo "  git tag -a v$VERSION -m \"Stash $VERSION\" && git push --follow-tags"
+echo "  gh release create v$VERSION \"$DMG\" --title \"Stash $VERSION\" --generate-notes"

@@ -18,6 +18,10 @@ final class AppModel {
     var searchText = ""
     var kindFilter: ItemKind?
     private(set) var items: [ClipboardItem] = []
+    /// Chip counts. Computed once per refresh from the unfiltered history, so the
+    /// chip row does not re-scan the store per chip per render.
+    private(set) var kindCounts: [ItemKind: Int] = [:]
+    private(set) var totalCount = 0
     var statusMessage: String?
 
     init(store: Store, monitor: ClipboardMonitor, settingsStore: SettingsStore) {
@@ -25,6 +29,7 @@ final class AppModel {
         self.monitor = monitor
         self.settingsStore = settingsStore
         monitor.filter = PrivacyFilter(excludedBundleIDs: Set(settingsStore.settings.excludedBundleIDs))
+        store.itemCapOverride = settingsStore.settings.effectiveHistoryLimit
         refresh()
     }
 
@@ -62,12 +67,35 @@ final class AppModel {
 
     func refresh() {
         do {
-            items = try store.items(matching: searchText, kind: kindFilter)
+            let all = try store.allItems()
+            totalCount = all.count
+            kindCounts = Dictionary(grouping: all, by: \.kind).mapValues(\.count)
+            items = Store.filter(all, matching: searchText, kind: kindFilter)
         } catch {
             items = []
+            kindCounts = [:]
+            totalCount = 0
             statusMessage = "Could not read history: \(error.localizedDescription)"
         }
         selectedIndex = items.isEmpty ? 0 : min(selectedIndex, items.count - 1)
+    }
+
+    /// `nil` means the All chip.
+    func count(of kind: ItemKind?) -> Int {
+        guard let kind else { return totalCount }
+        return kindCounts[kind] ?? 0
+    }
+
+    /// Escape backs out one level at a time: clear the search, then drop the category
+    /// filter, then close. Closing on the first press threw away typing too eagerly.
+    func escape() {
+        if !searchText.isEmpty {
+            searchText = ""
+        } else if kindFilter != nil {
+            kindFilter = nil
+        } else {
+            panel.hide(restoringFocus: true)
+        }
     }
 
     func togglePin(_ item: ClipboardItem) {
@@ -81,6 +109,9 @@ final class AppModel {
 
     func delete(_ item: ClipboardItem) {
         do {
+            if let filename = item.imageFilename {
+                ThumbnailCache.shared.invalidate(filename: filename)
+            }
             try store.delete(item)
             refresh()
         } catch {
@@ -93,6 +124,64 @@ final class AppModel {
         settings.excludedBundleIDs = ids
         settingsStore.settings = settings
         monitor.filter = PrivacyFilter(excludedBundleIDs: Set(ids))
+    }
+
+    // MARK: - Settings
+
+    /// Every settings write goes through here so the change is persisted *and* pushed
+    /// into whichever live object enforces it. Storing a value without applying it was
+    /// the easy bug to write.
+    func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        var settings = settingsStore.settings
+        mutate(&settings)
+        settingsStore.settings = settings
+        applyLiveSettings()
+    }
+
+    private func applyLiveSettings() {
+        let settings = settingsStore.settings
+        monitor.filter = PrivacyFilter(excludedBundleIDs: Set(settings.excludedBundleIDs))
+        store.itemCapOverride = settings.effectiveHistoryLimit
+        do {
+            try store.enforceItemCap()
+            refresh()
+        } catch {
+            statusMessage = "Could not apply the history limit: \(error.localizedDescription)"
+        }
+    }
+
+    /// Read straight from `SMAppService` rather than from `AppSettings` — the user can
+    /// also change it in System Settings, and a stored copy would drift.
+    var opensAtLogin: Bool {
+        LoginItem.isEnabled
+    }
+
+    var canOpenAtLogin: Bool {
+        LoginItem.availability == .available
+    }
+
+    func setOpensAtLogin(_ enabled: Bool) {
+        let applied = LoginItem.setEnabled(enabled)
+        if applied != enabled {
+            statusMessage = enabled
+                ? "macOS blocked the login item. Enable Stash in System Settings › General › Login Items."
+                : "macOS did not remove the login item. Check System Settings › General › Login Items."
+        }
+    }
+
+    let updateChecker = UpdateChecker()
+
+    /// Fired once at launch when the setting allows it. A failure here is silent —
+    /// a background check that cannot reach GitHub is not worth a dialog.
+    func checkForUpdatesIfEnabled() {
+        guard settingsStore.settings.checkForUpdatesAutomatically else { return }
+        Task { await updateChecker.check() }
+    }
+
+    /// Run from `applicationWillTerminate`, so the opt-in actually takes effect.
+    func handleTermination() {
+        guard settingsStore.settings.clearHistoryOnQuit else { return }
+        try? store.deleteAll()
     }
 
     let panel = PanelController()
@@ -154,6 +243,7 @@ final class AppModel {
     var accessibilityExplainer: String?
 
     func paste(_ item: ClipboardItem) {
+        pasteCoordinator.pasteAsPlainText = settingsStore.settings.pasteAsPlainText
         let outcome = pasteCoordinator.paste(item, imageStore: store.imageStore)
         refresh()
 
@@ -186,5 +276,16 @@ final class AppModel {
     func pasteSelected() {
         guard let item = selectedItem else { return }
         paste(item)
+    }
+
+    func pasteRow(at index: Int) {
+        guard items.indices.contains(index) else { return }
+        selectedIndex = index
+        paste(items[index])
+    }
+
+    func deleteSelected() {
+        guard let item = selectedItem else { return }
+        delete(item)
     }
 }

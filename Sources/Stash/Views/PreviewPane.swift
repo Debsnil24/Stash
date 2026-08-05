@@ -6,11 +6,17 @@ import SwiftUI
 /// without having to paste it somewhere and find out.
 struct PreviewPane: View {
     let item: ClipboardItem?
+    /// The whole selection. When it holds more than one row the pane previews the
+    /// combined block instead of a single item — pasting several things at once
+    /// should never be a blind action.
+    var selection: [ClipboardItem] = []
     let imageStore: ImageStore
 
     var body: some View {
         Group {
-            if let item {
+            if selection.count > 1 {
+                multiPreview(selection)
+            } else if let item {
                 VStack(alignment: .leading, spacing: 0) {
                     content(for: item)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -22,6 +28,54 @@ struct PreviewPane: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Shows the exact text that will be written, in paste order.
+    private func multiPreview(_ items: [ClipboardItem]) -> some View {
+        let plan = PasteComposer.plan(for: items)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                Group {
+                    switch plan.payload {
+                    case .text(let text):
+                        Text(text)
+                            .font(.system(size: 12))
+                            .textSelection(.enabled)
+                    case .files(let paths):
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(paths, id: \.self) { path in
+                                Text(path).font(.system(size: 11, design: .monospaced))
+                            }
+                        }
+                    case .nothing:
+                        Text("Images cannot be combined into one paste.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Divider()
+
+            HStack(spacing: 6) {
+                Image(systemName: "square.on.square")
+                Text("\(items.count) items, oldest first")
+                if plan.skippedImageCount > 0 {
+                    Text("·")
+                    Text("\(plan.skippedImageCount) image\(plan.skippedImageCount == 1 ? "" : "s") left out")
+                }
+                Spacer(minLength: 0)
+                Text("Pastes as one block")
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
     }
 
     @ViewBuilder

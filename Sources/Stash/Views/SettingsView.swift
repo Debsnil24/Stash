@@ -325,11 +325,20 @@ struct ShortcutSettings: View {
             }
 
             Section {
-                shortcutRow("↩", "Paste the selected item")
+                shortcutRow("↩", "Paste the selection")
                 shortcutRow("⌘1 – ⌘9", "Paste that row directly")
                 shortcutRow("↑ ↓", "Move the selection")
-                shortcutRow("⌘⌫", "Delete the selected item")
+                shortcutRow("⇧ ↑ ↓", "Extend the selection")
+                shortcutRow("⌘ click", "Add or remove one row")
+                shortcutRow("⇧ click", "Select a range")
+                shortcutRow("⌘⌫", "Delete the selection")
                 shortcutRow("esc", "Clear search, then filter, then close")
+                Text("""
+                Selecting several rows and pressing ↩ pastes them as one block, oldest \
+                copy first. Images are left out — they have no text to join.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             } header: {
                 Text("Inside the panel")
             }

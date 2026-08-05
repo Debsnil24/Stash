@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import os
 import StashCore
+import SwiftData
 
 /// The one object the SwiftUI views read from. Owns the live Store, the monitor and
 /// settings, and republishes the filtered item list whenever anything changes.
@@ -79,6 +80,10 @@ final class AppModel {
             statusMessage = "Could not read history: \(error.localizedDescription)"
         }
         selectedIndex = items.isEmpty ? 0 : min(selectedIndex, items.count - 1)
+        // Drop anything the filter, the search or an eviction removed, so the
+        // selection can never include a row the user cannot see.
+        let visible = Set(items.map(\.persistentModelID))
+        selectedIDs.formIntersection(visible)
     }
 
     /// `nil` means the All chip.
@@ -257,14 +262,18 @@ final class AppModel {
         let outcome = pasteCoordinator.paste(item, imageStore: store.imageStore)
         refresh()
 
+        reportAccessibility(outcome)
+    }
+
+    /// Always says something. The explainer below is deliberately once-only, but it
+    /// used to be the *only* feedback: after the first time, a paste that could not
+    /// reach Accessibility just quietly copied and looked like nothing happened.
+    private func reportAccessibility(_ outcome: PasteCoordinator.PasteOutcome) {
         guard outcome == .copiedOnly else {
             statusMessage = nil
             return
         }
 
-        // Always say something. The explainer below is deliberately once-only, but it
-        // used to be the *only* feedback: after the first time, a paste that could not
-        // reach Accessibility just quietly copied and looked like nothing happened.
         statusMessage = "Accessibility is off, so the item was only copied — press ⌘V to paste it."
 
         Paster.promptForTrust()
@@ -281,30 +290,121 @@ final class AppModel {
         settingsStore.settings = settings
     }
 
+    /// The cursor: the row the keyboard acts on and the preview follows. Also the
+    /// anchor a ⇧-click or ⇧-arrow extends from.
     var selectedIndex = 0
+
+    /// Multi-selection, keyed by identity rather than by row index. `refresh()`
+    /// rebuilds `items` on every clipboard change, so an index-based set would
+    /// silently slide onto different rows whenever something was copied with the
+    /// panel open. Empty means "just the cursor row".
+    private(set) var selectedIDs: Set<PersistentIdentifier> = []
 
     var selectedItem: ClipboardItem? {
         items.indices.contains(selectedIndex) ? items[selectedIndex] : nil
     }
 
-    func moveSelection(by delta: Int) {
-        guard !items.isEmpty else { return }
-        selectedIndex = min(max(selectedIndex + delta, 0), items.count - 1)
+    /// Everything the next paste will act on, in list order. Only ever rows that are
+    /// currently visible: pasting something scrolled out of view by a search would be
+    /// a nasty surprise.
+    var selectedItems: [ClipboardItem] {
+        let selected = items.filter { selectedIDs.contains($0.persistentModelID) }
+        return selected.isEmpty ? [selectedItem].compactMap { $0 } : selected
     }
 
+    var selectionCount: Int {
+        max(selectedItems.count, items.isEmpty ? 0 : 1)
+    }
+
+    func isSelected(_ item: ClipboardItem) -> Bool {
+        selectedIDs.isEmpty
+            ? item.persistentModelID == selectedItem?.persistentModelID
+            : selectedIDs.contains(item.persistentModelID)
+    }
+
+    /// Plain click: this row alone becomes the selection and the anchor.
+    func selectOnly(at index: Int) {
+        guard items.indices.contains(index) else { return }
+        selectedIndex = index
+        selectedIDs = []
+    }
+
+    /// ⌘-click: add or remove one row without disturbing the rest.
+    func toggleSelection(at index: Int) {
+        guard items.indices.contains(index) else { return }
+        var ids = selectedIDs.isEmpty ? Set([items[selectedIndex].persistentModelID]) : selectedIDs
+        let id = items[index].persistentModelID
+
+        if ids.contains(id), ids.count > 1 {
+            ids.remove(id)
+        } else {
+            ids.insert(id)
+            selectedIndex = index
+        }
+        selectedIDs = ids
+    }
+
+    /// ⇧-click and ⇧-arrow: everything between the anchor and this row.
+    func extendSelection(to index: Int) {
+        guard items.indices.contains(index), items.indices.contains(selectedIndex) else { return }
+        let range = min(selectedIndex, index)...max(selectedIndex, index)
+        selectedIDs = Set(range.map { items[$0].persistentModelID })
+        selectedIndex = index
+    }
+
+    func moveSelection(by delta: Int, extending: Bool = false) {
+        guard !items.isEmpty else { return }
+        let target = min(max(selectedIndex + delta, 0), items.count - 1)
+        if extending {
+            extendSelection(to: target)
+        } else {
+            selectOnly(at: target)
+        }
+    }
+
+    /// ⏎. Pastes the whole selection as one block when more than one row is picked.
     func pasteSelected() {
-        guard let item = selectedItem else { return }
-        paste(item)
+        let items = selectedItems
+        guard !items.isEmpty else { return }
+
+        guard items.count > 1 else {
+            paste(items[0])
+            return
+        }
+
+        pasteCoordinator.pasteAsPlainText = settingsStore.settings.pasteAsPlainText
+        let result = pasteCoordinator.paste(items, imageStore: store.imageStore)
+        selectedIDs = []
+        refresh()
+
+        switch result {
+        case .nothingToCombine(let imageCount):
+            statusMessage = imageCount == 1
+                ? "An image cannot be combined with anything — paste it on its own."
+                : "Images cannot be combined into one paste — select them one at a time."
+        case .pasted(let outcome, let skippedImages):
+            reportAccessibility(outcome)
+            if skippedImages > 0 {
+                statusMessage = skippedImages == 1
+                    ? "Pasted as one block. One image was left out — images cannot be joined with text."
+                    : "Pasted as one block. \(skippedImages) images were left out — images cannot be joined with text."
+            }
+        }
     }
 
     func pasteRow(at index: Int) {
         guard items.indices.contains(index) else { return }
-        selectedIndex = index
+        selectOnly(at: index)
         paste(items[index])
     }
 
+    /// ⌘⌫ deletes everything selected, not just the cursor row.
     func deleteSelected() {
-        guard let item = selectedItem else { return }
-        delete(item)
+        let doomed = selectedItems
+        guard !doomed.isEmpty else { return }
+        selectedIDs = []
+        for item in doomed {
+            delete(item)
+        }
     }
 }

@@ -18,7 +18,11 @@ struct PanelView: View {
                 HSplitLayout {
                     listOrEmptyState(now: timeline.date)
                 } detail: {
-                    PreviewPane(item: model.selectedItem, imageStore: model.store.imageStore)
+                    PreviewPane(
+                        item: model.selectedItem,
+                        selection: model.selectedItems,
+                        imageStore: model.store.imageStore
+                    )
                 }
 
                 Divider().opacity(0.5)
@@ -33,8 +37,8 @@ struct PanelView: View {
         .onAppear {
             searchFocused = true
             model.panel.installKeyMonitor(
-                onDown: { model.moveSelection(by: 1) },
-                onUp: { model.moveSelection(by: -1) },
+                onDown: { model.moveSelection(by: 1, extending: $0) },
+                onUp: { model.moveSelection(by: -1, extending: $0) },
                 onReturn: { model.pasteSelected() },
                 onEscape: { model.escape() },
                 onDelete: { model.deleteSelected() },
@@ -182,7 +186,7 @@ struct PanelView: View {
                     ForEach(Array(model.items.enumerated()), id: \.element.persistentModelID) { index, item in
                         ItemRow(
                             item: item,
-                            isSelected: index == model.selectedIndex,
+                            isSelected: model.isSelected(item),
                             imageStore: model.store.imageStore,
                             now: now,
                             onTogglePin: { model.togglePin(item) }
@@ -191,15 +195,40 @@ struct PanelView: View {
                         // filter or the search changes, which sent `scrollTo` to the
                         // wrong row.
                         .id(item.persistentModelID)
-                        .onTapGesture { model.selectedIndex = index }
+                        // SwiftUI's tap gestures do not report modifier flags, so the
+                        // live `NSEvent` state is read at the moment of the click.
+                        .onTapGesture {
+                            let flags = NSEvent.modifierFlags
+                            if flags.contains(.command) {
+                                model.toggleSelection(at: index)
+                            } else if flags.contains(.shift) {
+                                model.extendSelection(to: index)
+                            } else {
+                                model.selectOnly(at: index)
+                            }
+                        }
                         .simultaneousGesture(
-                            TapGesture(count: 2).onEnded { model.paste(item) }
+                            TapGesture(count: 2).onEnded {
+                                guard !NSEvent.modifierFlags.contains(.command),
+                                      !NSEvent.modifierFlags.contains(.shift)
+                                else { return }
+                                model.paste(item)
+                            }
                         )
                         .contextMenu {
-                            Button("Paste") { model.paste(item) }
-                            Button(item.isPinned ? "Unpin" : "Pin") { model.togglePin(item) }
-                            Divider()
-                            Button("Delete", role: .destructive) { model.delete(item) }
+                            if model.selectionCount > 1, model.isSelected(item) {
+                                Button("Paste \(model.selectionCount) items as one block") {
+                                    model.pasteSelected()
+                                }
+                                Button("Delete \(model.selectionCount) items", role: .destructive) {
+                                    model.deleteSelected()
+                                }
+                            } else {
+                                Button("Paste") { model.paste(item) }
+                                Button(item.isPinned ? "Unpin" : "Pin") { model.togglePin(item) }
+                                Divider()
+                                Button("Delete", role: .destructive) { model.delete(item) }
+                            }
                         }
                     }
                 }
@@ -255,10 +284,15 @@ struct PanelView: View {
     /// so the ways to actually paste need to be visible.
     private var shortcutBar: some View {
         HStack(spacing: 12) {
-            hint("↩", "Paste")
-            hint("⌘1–9", "Paste row")
-            hint("↑↓", "Move")
-            hint("⌘⌫", "Delete")
+            if model.selectionCount > 1 {
+                hint("↩", "Paste \(model.selectionCount) as one block")
+                hint("⌘⌫", "Delete \(model.selectionCount)")
+            } else {
+                hint("↩", "Paste")
+                hint("⌘1–9", "Paste row")
+                hint("⌘⌫", "Delete")
+            }
+            hint("⌘/⇧ click", "Select several")
             Spacer(minLength: 0)
             hint("esc", "Close")
         }

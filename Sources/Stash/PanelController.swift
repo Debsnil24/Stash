@@ -18,8 +18,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// a SwiftUI View does not fire when a focused TextField is eating arrow/return/escape.
     private var keyMonitor: Any?
 
-    func installKeyMonitor(onDown: @escaping @MainActor () -> Void,
-                           onUp: @escaping @MainActor () -> Void,
+    func installKeyMonitor(onDown: @escaping @MainActor (_ extending: Bool) -> Void,
+                           onUp: @escaping @MainActor (_ extending: Bool) -> Void,
                            onReturn: @escaping @MainActor () -> Void,
                            onEscape: @escaping @MainActor () -> Void,
                            onDelete: @escaping @MainActor () -> Void = {},
@@ -49,9 +49,13 @@ final class PanelController: NSObject, NSWindowDelegate {
                 return nil
             }
 
+            // ⇧ with an arrow extends the selection instead of moving it, the way
+            // every macOS list behaves.
+            let extending = event.modifierFlags.contains(.shift)
+
             switch Int(event.keyCode) {
-            case kVK_DownArrow: onDown(); return nil
-            case kVK_UpArrow: onUp(); return nil
+            case kVK_DownArrow: onDown(extending); return nil
+            case kVK_UpArrow: onUp(extending); return nil
             case kVK_Return: onReturn(); return nil
             case kVK_Escape: onEscape(); return nil
             default: return event

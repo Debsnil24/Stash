@@ -26,9 +26,56 @@ final class PasteCoordinator {
     /// history — this changes what goes out, not what is kept.
     var pasteAsPlainText = false
 
+    enum MultiPasteResult: Equatable {
+        case pasted(PasteOutcome, skippedImages: Int)
+        /// Every selected item was an image, so there was nothing to combine.
+        case nothingToCombine(imageCount: Int)
+    }
+
+    /// Pastes a selection as a single block — one paste, one undo step in the target
+    /// app, which is the point of doing this rather than firing several pastes.
+    @discardableResult
+    func paste(_ items: [ClipboardItem], imageStore: ImageStore) -> MultiPasteResult {
+        guard items.count > 1 else {
+            guard let item = items.first else { return .nothingToCombine(imageCount: 0) }
+            return .pasted(paste(item, imageStore: imageStore), skippedImages: 0)
+        }
+
+        let plan = PasteComposer.plan(for: items)
+
+        switch plan.payload {
+        case .nothing:
+            return .nothingToCombine(imageCount: plan.skippedImageCount)
+
+        case .files(let paths):
+            pasteboard.clearContents()
+            // `writeObjects` declares the types itself, so the legacy
+            // `declareTypes`/`setString` pair must not be mixed in here.
+            pasteboard.writeObjects(paths.map { path -> NSPasteboardItem in
+                let pbItem = NSPasteboardItem()
+                pbItem.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
+                pbItem.setString(path, forType: .string)
+                return pbItem
+            })
+
+        case .text(let text):
+            pasteboard.clearContents()
+            pasteboard.declareTypes([.string], owner: nil)
+            pasteboard.setString(text, forType: .string)
+        }
+
+        return .pasted(deliver(), skippedImages: plan.skippedImageCount)
+    }
+
     @discardableResult
     func paste(_ item: ClipboardItem, imageStore: ImageStore) -> PasteOutcome {
         write(item, imageStore: imageStore)
+        return deliver()
+    }
+
+    /// The tail of every paste, single or multi: claim the pasteboard change as our
+    /// own, close the panel, restore focus, then synthesise ⌘V.
+    private func deliver() -> PasteOutcome {
         monitor.markSelfCausedChange(pasteboard.changeCount)
 
         panel.hide(restoringFocus: true)

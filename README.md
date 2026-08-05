@@ -90,10 +90,19 @@ xattr -dr com.apple.quarantine /Applications/Stash.app
 | `↩` | Paste the selected item |
 | `⌘1` – `⌘9` | Paste that row directly |
 | `↑` `↓` | Move the selection |
-| `⌘⌫` | Delete the selected item |
+| `⌘`/`⇧` click | Select several items |
+| `⇧` `↑` `↓` | Extend the selection |
+| `⌘⌫` | Delete the selected item(s) |
 | `esc` | Clear search, then the category filter, then close |
 
 A single click selects and previews; double-click pastes.
+
+**Pasting several at once.** Select multiple rows and `↩` pastes them as one block —
+one paste, one undo step in the target app. They come out in the order you originally
+copied them, oldest first, which is the reverse of how the panel lists them. Several
+file rows paste as several files, the way Finder does. Images have no text to
+contribute, so they are left out and Stash tells you how many. The preview pane shows
+the exact block before you paste it.
 
 ## Settings
 

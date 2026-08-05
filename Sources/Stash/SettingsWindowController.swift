@@ -37,7 +37,11 @@ final class SettingsWindowController {
         tabs.addTabViewItem(Self.tab("About", "info.circle", AboutPane(model: model)))
 
         let window = NSWindow(contentViewController: tabs)
-        window.title = "Stash Settings"
+        // The controller retitles the window on every tab change, so seed it with the
+        // pane that is actually selected — otherwise the first frame shows a static
+        // title that nothing ever restores.
+        tabs.selectedTabViewItemIndex = 0
+        window.title = tabs.tabViewItems.first?.label ?? "Settings"
         window.styleMask.insert(.closable)
         window.toolbarStyle = .preference
         // Reused rather than recreated, so the panes keep their SwiftUI state and the
@@ -53,6 +57,11 @@ final class SettingsWindowController {
     private static func tab(_ title: String, _ symbol: String, _ content: some View) -> NSTabViewItem {
         let hosting = NSHostingController(rootView: SettingsPane { content })
         hosting.preferredContentSize = NSSize(width: 520, height: 470)
+        // `NSTabViewController` retitles the window from the selected child view
+        // controller. Without this it reads "Untitled", and it overwrites whatever
+        // `window.title` was set to. Naming the pane is also what System Settings and
+        // Safari do — the title tracks the tab.
+        hosting.title = title
 
         let item = NSTabViewItem(viewController: hosting)
         item.label = title

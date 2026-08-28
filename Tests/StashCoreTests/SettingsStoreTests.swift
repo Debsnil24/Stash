@@ -84,3 +84,43 @@ import Testing
     settings.historyLimit = 700
     #expect(settings.effectiveHistoryLimit == 700)
 }
+
+@Test func expiryIsOffByDefault() {
+    #expect(AppSettings.default.expiryEnabled == false)
+    #expect(AppSettings.default.expiryDays == 14)
+}
+
+@Test func expiryDaysIsClampedToItsRange() {
+    var settings = AppSettings()
+    settings.expiryDays = 0
+    #expect(settings.effectiveExpiryDays == AppSettings.expiryDaysRange.lowerBound)
+    settings.expiryDays = 10_000
+    #expect(settings.effectiveExpiryDays == AppSettings.expiryDaysRange.upperBound)
+    settings.expiryDays = 21
+    #expect(settings.effectiveExpiryDays == 21)
+}
+
+@MainActor
+@Test func settingsFileFromBeforeExpiryExistedStillLoads() throws {
+    // Same migration hazard as historyLimit: a settings file written before this
+    // field existed must not crash the decoder or reset anything else.
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appending(path: "settings.json")
+
+    let legacy = """
+    {
+      "excludedBundleIDs": [],
+      "hasShownAccessibilityExplainer": false,
+      "hotkeyKeyCode": 9,
+      "hotkeyModifiers": 768,
+      "historyLimit": 750
+    }
+    """
+    try Data(legacy.utf8).write(to: url)
+
+    let store = SettingsStore(url: url)
+    #expect(store.settings.historyLimit == 750)
+    #expect(store.settings.expiryEnabled == false)
+    #expect(store.settings.expiryDays == 14)
+}

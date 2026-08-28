@@ -260,6 +260,43 @@ struct GeneralSettings: View {
             } header: {
                 Text("History")
             }
+
+            Section {
+                Toggle("Delete items after they get old", isOn: binding(\.expiryEnabled))
+
+                if model.settingsStore.settings.expiryEnabled {
+                    LabeledContent("Delete after") {
+                        HStack(spacing: 8) {
+                            Stepper(
+                                value: binding(\.expiryDays),
+                                in: AppSettings.expiryDaysRange,
+                                step: 1
+                            ) {
+                                Text("\(model.settingsStore.settings.effectiveExpiryDays) days")
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+
+                    HStack {
+                        Button("1 week") { model.updateSettings { $0.expiryDays = 7 } }
+                        Button("2 weeks") { model.updateSettings { $0.expiryDays = 14 } }
+                        Button("3 weeks") { model.updateSettings { $0.expiryDays = 21 } }
+                        Button("1 month") { model.updateSettings { $0.expiryDays = 30 } }
+                    }
+                    .controlSize(.small)
+                }
+
+                Text("""
+                Unpinned items older than this are deleted, no matter how many items are \
+                in your history. Pinned items are exempt: they are never evicted by this or \
+                the item count above.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            } header: {
+                Text("Expiry")
+            }
         }
         .formStyle(.grouped)
         .onAppear {

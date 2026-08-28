@@ -22,12 +22,28 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// request Stash makes; nothing about your history is ever sent.
     public var checkForUpdatesAutomatically: Bool = true
 
+    /// Age-based eviction, independent of `historyLimit`. Off by default: turning
+    /// this on for existing users without asking would silently delete their history.
+    public var expiryEnabled: Bool = false
+    /// How many days after `lastCopiedAt` an unpinned item is evicted, once
+    /// `expiryEnabled` is on. A free day count (like `historyLimit` is a free item
+    /// count) rather than an enum, so the UI can offer quick presets without
+    /// limiting a hand-edited settings file to them.
+    public var expiryDays: Int = 14
+
     /// Bounds the limit so a hand-edited settings file cannot ask for zero or for
     /// something that would take the store minutes to enforce.
     public static let historyLimitRange = 50...2000
+    /// 1 day to 1 year. A hand-edited settings file cannot ask for zero (which
+    /// would evict everything instantly) or for an unbounded value.
+    public static let expiryDaysRange = 1...365
 
     public var effectiveHistoryLimit: Int {
         min(max(historyLimit, Self.historyLimitRange.lowerBound), Self.historyLimitRange.upperBound)
+    }
+
+    public var effectiveExpiryDays: Int {
+        min(max(expiryDays, Self.expiryDaysRange.lowerBound), Self.expiryDaysRange.upperBound)
     }
 
     public init() {}
@@ -59,6 +75,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
             .checkForUpdatesAutomatically,
             fallback.checkForUpdatesAutomatically
         )
+        expiryEnabled = try value(.expiryEnabled, fallback.expiryEnabled)
+        expiryDays = try value(.expiryDays, fallback.expiryDays)
     }
 
     public static let `default` = AppSettings()

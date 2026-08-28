@@ -93,6 +93,7 @@ public final class Store {
         try context.save()
         try enforceItemCap()
         try enforceImageBudget()
+        try enforceExpiry(now: date)
         return item
     }
 
@@ -202,6 +203,29 @@ public final class Store {
         let unpinned = try itemsByRecency().filter { !$0.isPinned }
         guard unpinned.count > cap else { return }
         for item in unpinned.dropFirst(cap) {
+            if let filename = item.imageFilename {
+                _ = try? imageStore.delete(filename: filename)
+            }
+            context.delete(item)
+        }
+        try context.save()
+    }
+
+    /// Settings-driven age-based eviction. `nil` (the default) means the feature is
+    /// off — `record(_:sourceBundleID:at:)` and the launch-time sweep both skip
+    /// straight past `enforceExpiry` when this is nil, so no existing user's history
+    /// is touched unless they explicitly opt in from Settings.
+    public var expiryOverride: TimeInterval?
+
+    /// Deletes every unpinned item whose `lastCopiedAt` is older than `now` minus the
+    /// configured duration. Pinned items are exempt, same as the item cap and the
+    /// image budget. A no-op when `expiryOverride` is nil (expiry disabled).
+    public func enforceExpiry(now: Date) throws {
+        guard let expiry = expiryOverride else { return }
+        let cutoff = now.addingTimeInterval(-expiry)
+        let stale = try itemsByRecency().filter { !$0.isPinned && $0.lastCopiedAt < cutoff }
+        guard !stale.isEmpty else { return }
+        for item in stale {
             if let filename = item.imageFilename {
                 _ = try? imageStore.delete(filename: filename)
             }

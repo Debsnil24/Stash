@@ -32,6 +32,7 @@ final class AppModel {
         self.settingsStore = settingsStore
         monitor.filter = PrivacyFilter(excludedBundleIDs: Set(settingsStore.settings.excludedBundleIDs))
         store.itemCapOverride = settingsStore.settings.effectiveHistoryLimit
+        store.expiryOverride = Self.expiryInterval(for: settingsStore.settings)
         refresh()
     }
 
@@ -60,11 +61,49 @@ final class AppModel {
             model.refresh()
         }
 
+        // Age-based eviction only fires on new copies otherwise, so a sweep here
+        // catches anything that went stale while Stash was not running.
+        model.sweepExpiredItems()
+
         return model
     }
 
     func startMonitoring() {
         monitor.start()
+        startExpirySweepTimer()
+    }
+
+    /// Count-based eviction (`enforceItemCap`) runs on every new copy, but age-based
+    /// eviction needs to catch items going stale while the user is not actively
+    /// copying anything. A daily timer is enough — expiry is measured in days, so
+    /// missing the exact hour it crosses the threshold is not user-visible.
+    private static let expirySweepInterval: TimeInterval = 24 * 60 * 60
+    private var expirySweepTimer: Timer?
+
+    private func startExpirySweepTimer() {
+        guard expirySweepTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.expirySweepInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.sweepExpiredItems()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        expirySweepTimer = timer
+    }
+
+    func sweepExpiredItems() {
+        do {
+            try store.enforceExpiry(now: Date())
+            refresh()
+        } catch {
+            statusMessage = "Could not apply the expiry setting: \(error.localizedDescription)"
+        }
+    }
+
+    /// `nil` when expiry is off, so `Store.enforceExpiry` skips straight past it.
+    private static func expiryInterval(for settings: AppSettings) -> TimeInterval? {
+        guard settings.expiryEnabled else { return nil }
+        return TimeInterval(settings.effectiveExpiryDays) * 24 * 60 * 60
     }
 
     func refresh() {
@@ -148,8 +187,10 @@ final class AppModel {
         let settings = settingsStore.settings
         monitor.filter = PrivacyFilter(excludedBundleIDs: Set(settings.excludedBundleIDs))
         store.itemCapOverride = settings.effectiveHistoryLimit
+        store.expiryOverride = Self.expiryInterval(for: settings)
         do {
             try store.enforceItemCap()
+            try store.enforceExpiry(now: Date())
             refresh()
         } catch {
             statusMessage = "Could not apply the history limit: \(error.localizedDescription)"

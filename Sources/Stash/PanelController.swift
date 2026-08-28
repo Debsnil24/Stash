@@ -17,6 +17,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// them. This is the primary keyboard-navigation path (see Task 12); `.onKeyPress` on
     /// a SwiftUI View does not fire when a focused TextField is eating arrow/return/escape.
     private var keyMonitor: Any?
+    /// Right-clicks are watched here rather than in the view, because SwiftUI
+    /// evaluates `.contextMenu` content during ordinary layout — not only when the
+    /// menu opens. Moving the selection from inside that closure mutated state on
+    /// every layout pass, which invalidated the view and relaid it out, forever.
+    private var rightClickMonitor: Any?
 
     func installKeyMonitor(onDown: @escaping @MainActor (_ extending: Bool) -> Void,
                            onUp: @escaping @MainActor (_ extending: Bool) -> Void,
@@ -24,8 +29,17 @@ final class PanelController: NSObject, NSWindowDelegate {
                            onEscape: @escaping @MainActor () -> Void,
                            onDelete: @escaping @MainActor () -> Void = {},
                            onNumber: @escaping @MainActor (Int) -> Void = { _ in },
-                           onSettings: @escaping @MainActor () -> Void = {}) {
+                           onSettings: @escaping @MainActor () -> Void = {},
+                           onRightClick: @escaping @MainActor () -> Void = {}) {
         guard keyMonitor == nil else { return }
+
+        // Returns the event so normal dispatch continues and the context menu still
+        // opens — the selection is simply already correct by the time it is built.
+        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { event in
+            MainActor.assumeIsolated { onRightClick() }
+            return event
+        }
+
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard self != nil else { return event }
 
@@ -82,6 +96,10 @@ final class PanelController: NSObject, NSWindowDelegate {
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
+        }
+        if let monitor = rightClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            rightClickMonitor = nil
         }
     }
 

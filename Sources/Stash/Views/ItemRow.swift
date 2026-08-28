@@ -9,6 +9,8 @@ struct ItemRow: View {
     /// Drives the relative timestamp so "2 minutes ago" ages without a refresh.
     let now: Date
     let onTogglePin: () -> Void
+    /// Lifted out of the row so the panel can tell which row a right-click landed on.
+    var onHoverChanged: (Bool) -> Void = { _ in }
 
     @State private var isHovering = false
 
@@ -41,7 +43,10 @@ struct ItemRow: View {
         .padding(.vertical, 6)
         .background(background)
         .contentShape(Rectangle())
-        .onHover { isHovering = $0 }
+        .onHover {
+            isHovering = $0
+            onHoverChanged($0)
+        }
     }
 
     @ViewBuilder
@@ -112,9 +117,10 @@ struct ItemRow: View {
                 .map { URL(fileURLWithPath: $0).lastPathComponent }
                 .joined(separator: ", ")
         case .text, .link, .color:
-            return (item.text ?? "")
-                .replacingOccurrences(of: "\n", with: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // Bounded before transforming. Doing it the other way round rebuilt the
+            // whole string on every render pass, and `lineLimit(2)` does not help:
+            // it truncates display, not measurement.
+            return TextPreview.singleLine(item.text ?? "")
         }
     }
 }

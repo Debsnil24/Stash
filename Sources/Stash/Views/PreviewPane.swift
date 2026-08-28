@@ -39,9 +39,15 @@ struct PreviewPane: View {
                 Group {
                     switch plan.payload {
                     case .text(let text):
-                        Text(text)
-                            .font(.system(size: 12))
-                            .textSelection(.enabled)
+                        let bounded = TextPreview.bounded(text)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(bounded.text)
+                                .font(.system(size: 12))
+                                .textSelection(.enabled)
+                            if bounded.isTruncated {
+                                truncationNote(shown: bounded.text.count, of: bounded.fullCount)
+                            }
+                        }
                     case .files(let paths):
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(paths, id: \.self) { path in
@@ -178,14 +184,30 @@ struct PreviewPane: View {
                     Text(attributed)
                         .textSelection(.enabled)
                 } else {
-                    Text(item.text ?? "")
+                    let bounded = TextPreview.bounded(item.text ?? "")
+                    Text(bounded.text)
                         .font(.system(size: 12, design: item.kind == .link ? .monospaced : .default))
                         .textSelection(.enabled)
+                    if bounded.isTruncated {
+                        truncationNote(shown: bounded.text.count, of: bounded.fullCount)
+                    }
                 }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// Says what was held back, so a truncated preview is never mistaken for a
+    /// truncated item — the whole thing still pastes.
+    private func truncationNote(shown: Int, of total: Int?) -> some View {
+        let suffix = total.map { " of \($0.formatted())" } ?? ""
+        return Label(
+            "Showing the first \(shown.formatted())\(suffix) characters. Pasting uses the whole item.",
+            systemImage: "text.append"
+        )
+        .font(.system(size: 10))
+        .foregroundStyle(.secondary)
     }
 
     private func placeholder(_ symbol: String, _ message: String) -> some View {

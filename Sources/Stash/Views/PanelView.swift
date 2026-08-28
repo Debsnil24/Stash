@@ -4,6 +4,9 @@ import SwiftUI
 struct PanelView: View {
     @Bindable var model: AppModel
     @FocusState private var searchFocused: Bool
+    /// Which row the pointer is over, so a right-click can select it without the
+    /// context menu builder having to mutate anything.
+    @State private var hoveredIndex: Int?
 
     var body: some View {
         // One timeline for the whole panel drives every relative timestamp, instead
@@ -43,7 +46,11 @@ struct PanelView: View {
                 onEscape: { model.escape() },
                 onDelete: { model.deleteSelected() },
                 onNumber: { model.pasteRow(at: $0 - 1) },
-                onSettings: { model.openSettings() }
+                onSettings: { model.openSettings() },
+                onRightClick: {
+                    guard let index = hoveredIndex else { return }
+                    model.selectForContextMenu(at: index)
+                }
             )
         }
         .onDisappear { model.panel.uninstallKeyMonitor() }
@@ -189,7 +196,11 @@ struct PanelView: View {
                             isSelected: model.isSelected(item),
                             imageStore: model.store.imageStore,
                             now: now,
-                            onTogglePin: { model.togglePin(item) }
+                            onTogglePin: { model.togglePin(item) },
+                            onHoverChanged: { hovering in
+                                if hovering { hoveredIndex = index }
+                                else if hoveredIndex == index { hoveredIndex = nil }
+                            }
                         )
                         // Keyed by identity, not by index: indices shift when the
                         // filter or the search changes, which sent `scrollTo` to the
@@ -241,8 +252,10 @@ struct PanelView: View {
     /// currently is: right-clicking an unselected row while three others are selected
     /// must not offer "Paste 3 items" and then act on one.
     private func contextMenu(for item: ClipboardItem, at index: Int) -> some View {
+        // No mutation here. SwiftUI evaluates this during ordinary layout, so anything
+        // that changes state would invalidate the view and loop forever. The selection
+        // has already been moved by the right-click monitor in PanelController.
         let actsOnSelection = model.selectionCount > 1 && model.isSelected(item)
-        DispatchQueue.main.async { model.selectForContextMenu(at: index) }
 
         return Group {
             if actsOnSelection {

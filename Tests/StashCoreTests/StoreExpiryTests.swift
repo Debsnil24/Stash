@@ -101,3 +101,56 @@ private func makeExpiryStore() throws -> (Store, URL) {
     #expect(items.count == 1)
     #expect(items.first?.text == "new")
 }
+
+@MainActor
+@Test func countExpirableReturnsZeroWhenNoItemsAreOldEnough() throws {
+    let (store, dir) = try makeExpiryStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let oneWeek: TimeInterval = 7 * 24 * 60 * 60
+
+    try store.record(.text("fresh"), sourceBundleID: nil, at: now.addingTimeInterval(-oneWeek + 10))
+
+    let count = try store.countExpirable(threshold: oneWeek, now: now)
+    #expect(count == 0)
+}
+
+@MainActor
+@Test func countExpirableCountsOnlyUnpinnedItemsOlderThanTheThreshold() throws {
+    let (store, dir) = try makeExpiryStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let oneWeek: TimeInterval = 7 * 24 * 60 * 60
+
+    // Two stale unpinned items.
+    try store.record(.text("stale-1"), sourceBundleID: nil, at: now.addingTimeInterval(-oneWeek - 10))
+    try store.record(.text("stale-2"), sourceBundleID: nil, at: now.addingTimeInterval(-oneWeek - 20))
+    // One fresh unpinned item.
+    try store.record(.text("fresh"), sourceBundleID: nil, at: now.addingTimeInterval(-oneWeek + 10))
+    // One stale but pinned item — should be exempt.
+    let pinned = try store.record(.text("pinned-stale"), sourceBundleID: nil,
+                                   at: now.addingTimeInterval(-oneWeek - 30))
+    try store.setPinned(true, on: pinned)
+
+    let count = try store.countExpirable(threshold: oneWeek, now: now)
+    #expect(count == 2)
+}
+
+@MainActor
+@Test func countExpirableDoesNotDeleteAnything() throws {
+    let (store, dir) = try makeExpiryStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let oneWeek: TimeInterval = 7 * 24 * 60 * 60
+
+    try store.record(.text("stale"), sourceBundleID: nil, at: now.addingTimeInterval(-oneWeek - 10))
+    try store.record(.text("fresh"), sourceBundleID: nil, at: now.addingTimeInterval(-oneWeek + 10))
+
+    _ = try store.countExpirable(threshold: oneWeek, now: now)
+
+    // Nothing was actually deleted — countExpirable is read-only.
+    #expect(try store.allItems().count == 2)
+}

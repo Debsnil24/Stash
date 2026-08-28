@@ -233,4 +233,12 @@ public final class Store {
         }
         try context.save()
     }
+
+    /// Counts unpinned items that `enforceExpiry` would delete for a given threshold,
+    /// without actually deleting them. Used by the pre-change warning dialog so the
+    /// user sees an accurate number before committing a shorter expiry duration.
+    public func countExpirable(threshold: TimeInterval, now: Date) throws -> Int {
+        let cutoff = now.addingTimeInterval(-threshold)
+        return try itemsByRecency().filter { !$0.isPinned && $0.lastCopiedAt < cutoff }.count
+    }
 }

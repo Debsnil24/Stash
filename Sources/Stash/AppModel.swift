@@ -183,6 +183,90 @@ final class AppModel {
         applyLiveSettings()
     }
 
+    // MARK: - Expiry change with pre-deletion warning
+
+    /// Holds the details of a pending expiry change that would delete items, so the
+    /// confirmation dialog can show an accurate count and the view can commit or
+    /// discard it.
+    struct PendingExpiryChange: Equatable {
+        let enabled: Bool
+        let days: Int
+        let deleteCount: Int
+    }
+
+    /// Non-nil when a confirmation dialog is waiting for the user's decision.
+    var pendingExpiryChange: PendingExpiryChange?
+
+    /// The effective expiry threshold in seconds, or nil when expiry is off.
+    private static func expiryThreshold(for settings: AppSettings) -> TimeInterval? {
+        guard settings.expiryEnabled else { return nil }
+        return TimeInterval(settings.effectiveExpiryDays) * 24 * 60 * 60
+    }
+
+    /// Checks whether an expiry setting change would delete items, and if so, sets
+    /// `pendingExpiryChange` so the UI can show a confirmation dialog. Returns true
+    /// if the caller should wait for the dialog (i.e. the change has NOT been applied
+    /// yet), false if the change was applied immediately (no items would be deleted).
+    ///
+    /// The warning appears only when the effective threshold is getting shorter or
+    /// being turned on for the first time — lengthening or turning off never deletes
+    /// anything, so no dialog is shown.
+    @discardableResult
+    func requestExpiryChange(enabled: Bool, days: Int) -> Bool {
+        let current = settingsStore.settings
+        let currentThreshold = Self.expiryThreshold(for: current)
+        let clampedDays = min(max(days, AppSettings.expiryDaysRange.lowerBound),
+                              AppSettings.expiryDaysRange.upperBound)
+        let newThreshold = enabled ? TimeInterval(clampedDays) * 24 * 60 * 60 : nil
+
+        // Only a shorter (or newly-enabled) threshold can delete items.
+        guard let newThreshold else {
+            // Turning expiry off — no deletion possible.
+            updateSettings { $0.expiryEnabled = false }
+            return false
+        }
+
+        let wouldShorten: Bool
+        if let currentThreshold {
+            wouldShorten = newThreshold < currentThreshold
+        } else {
+            // Expiry was off; turning it on with any history.
+            wouldShorten = true
+        }
+
+        if wouldShorten {
+            let count = (try? store.countExpirable(threshold: newThreshold, now: Date())) ?? 0
+            if count > 0 {
+                pendingExpiryChange = PendingExpiryChange(enabled: enabled, days: clampedDays,
+                                                          deleteCount: count)
+                return true
+            }
+        }
+
+        // No items at risk — apply immediately.
+        updateSettings {
+            $0.expiryEnabled = enabled
+            $0.expiryDays = clampedDays
+        }
+        return false
+    }
+
+    /// Called from the confirmation dialog's "Confirm" button.
+    func confirmPendingExpiryChange() {
+        guard let pending = pendingExpiryChange else { return }
+        pendingExpiryChange = nil
+        updateSettings {
+            $0.expiryEnabled = pending.enabled
+            $0.expiryDays = pending.days
+        }
+    }
+
+    /// Called from the confirmation dialog's "Cancel" button. Discards the pending
+    /// change without touching the settings.
+    func cancelPendingExpiryChange() {
+        pendingExpiryChange = nil
+    }
+
     private func applyLiveSettings() {
         let settings = settingsStore.settings
         monitor.filter = PrivacyFilter(excludedBundleIDs: Set(settings.excludedBundleIDs))

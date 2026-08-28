@@ -124,3 +124,37 @@ import Testing
     #expect(store.settings.expiryEnabled == false)
     #expect(store.settings.expiryDays == 14)
 }
+
+@MainActor
+@Test func settingsStoreNotifiesObserversWhenSettingsChange() throws {
+    // Regression test for bug 1: SettingsStore must be @Observable so SwiftUI
+    // views re-render when settings change. Without @Observable, preset buttons
+    // updated the stored value but the Stepper display never refreshed.
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = SettingsStore(url: dir.appending(path: "settings.json"))
+
+    // Access tracking: read the property inside withObservationTracking, then
+    // mutate it. If @Observable is working, the onChange closure fires.
+    // We use a nonisolatedbox to avoid Sendable/MainActor issues in the
+    // @Sendable onChange closure.
+    final class Box: @unchecked Sendable {
+        var fired = false
+    }
+    let box = Box()
+
+    withObservationTracking {
+        _ = store.currentSettings.expiryDays
+    } onChange: {
+        box.fired = true
+    }
+
+    #expect(box.fired == false)
+
+    var updated = store.currentSettings
+    updated.expiryDays = 7
+    store.currentSettings = updated
+
+    #expect(box.fired == true)
+    #expect(store.currentSettings.expiryDays == 7)
+}

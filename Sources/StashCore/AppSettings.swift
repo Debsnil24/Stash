@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import os
 
 public struct AppSettings: Codable, Equatable, Sendable {
@@ -83,7 +84,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
 }
 
 /// JSON on disk next to the database. Small enough that every write is a full rewrite.
+/// `@Observable` so SwiftUI views re-render when `settings` changes — without this,
+/// the preset buttons in SettingsView update the stored value but the Stepper display
+/// never refreshes because `SettingsStore` was a plain class outside the observation
+/// tracking graph.
 @MainActor
+@Observable
 public final class SettingsStore {
     private let url: URL
     private let log = Logger(subsystem: "com.debsnil.stash", category: "settings")
@@ -91,7 +97,7 @@ public final class SettingsStore {
     /// The current settings in memory. Written to disk every time the `settings`
     /// property setter is called. Use `reload()` to re-read from disk without
     /// writing.
-    public private(set) var currentSettings: AppSettings
+    public var currentSettings: AppSettings
 
     public init(url: URL) {
         self.url = url

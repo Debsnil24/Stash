@@ -262,13 +262,19 @@ struct GeneralSettings: View {
             }
 
             Section {
-                Toggle("Delete items after they get old", isOn: binding(\.expiryEnabled))
+                Toggle("Delete items after they get old", isOn: Binding(
+                    get: { model.settingsStore.settings.expiryEnabled },
+                    set: { newValue in model.requestExpiryChange(enabled: newValue, days: model.settingsStore.settings.effectiveExpiryDays) }
+                ))
 
                 if model.settingsStore.settings.expiryEnabled {
                     LabeledContent("Delete after") {
                         HStack(spacing: 8) {
                             Stepper(
-                                value: binding(\.expiryDays),
+                                value: Binding(
+                                    get: { model.settingsStore.settings.effectiveExpiryDays },
+                                    set: { newValue in model.requestExpiryChange(enabled: true, days: newValue) }
+                                ),
                                 in: AppSettings.expiryDaysRange,
                                 step: 1
                             ) {
@@ -279,10 +285,10 @@ struct GeneralSettings: View {
                     }
 
                     HStack {
-                        Button("1 week") { model.updateSettings { $0.expiryDays = 7 } }
-                        Button("2 weeks") { model.updateSettings { $0.expiryDays = 14 } }
-                        Button("3 weeks") { model.updateSettings { $0.expiryDays = 21 } }
-                        Button("1 month") { model.updateSettings { $0.expiryDays = 30 } }
+                        Button("1 week") { model.requestExpiryChange(enabled: true, days: 7) }
+                        Button("2 weeks") { model.requestExpiryChange(enabled: true, days: 14) }
+                        Button("3 weeks") { model.requestExpiryChange(enabled: true, days: 21) }
+                        Button("1 month") { model.requestExpiryChange(enabled: true, days: 30) }
                     }
                     .controlSize(.small)
                 }
@@ -299,6 +305,28 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+        .alert(
+            "Delete \(model.pendingExpiryChange?.deleteCount ?? 0) item\(model.pendingExpiryChange?.deleteCount == 1 ? "" : "s")?",
+            isPresented: Binding(
+                get: { model.pendingExpiryChange != nil },
+                set: { if !$0 { model.cancelPendingExpiryChange() } }
+            )
+        ) {
+            Button("Delete \(model.pendingExpiryChange?.deleteCount ?? 0) Item\(model.pendingExpiryChange?.deleteCount == 1 ? "" : "s")", role: .destructive) {
+                model.confirmPendingExpiryChange()
+            }
+            Button("Cancel", role: .cancel) {
+                model.cancelPendingExpiryChange()
+            }
+        } message: {
+            if let pending = model.pendingExpiryChange {
+                Text(pending.deleteCount == 1
+                     ? "1 unpinned item is older than the new expiry duration and will be deleted immediately. Pinned items are not affected."
+                     : "\(pending.deleteCount) unpinned items are older than the new expiry duration and will be deleted immediately. Pinned items are not affected.")
+            } else {
+                Text("")
+            }
+        }
         .onAppear {
             opensAtLogin = model.opensAtLogin
             isTrusted = Paster.isTrusted

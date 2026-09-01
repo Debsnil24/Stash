@@ -176,6 +176,22 @@ import Testing
     #expect(ContentExtractor.hexString(fromLiteral: "hello") == nil)
 }
 
+@Test func hexParsingKeepsNumericCodesAsText() {
+    // Six- and eight-digit one-time passcodes are valid hex by accident.
+    // Without a `#` they must stay text, or every OTP lands under Colors.
+    #expect(ContentExtractor.hexString(fromLiteral: "428913") == nil)
+    #expect(ContentExtractor.hexString(fromLiteral: "123456") == nil)
+    #expect(ContentExtractor.hexString(fromLiteral: "12345678") == nil)
+    #expect(ContentExtractor.hexString(fromLiteral: "007") == nil)
+
+    // An explicit `#` is still honoured, even when all-numeric.
+    #expect(ContentExtractor.hexString(fromLiteral: "#123456") == "#123456")
+    #expect(ContentExtractor.hexString(fromLiteral: "#007") == "#000077")
+
+    // A single hex letter is enough to read a bare literal as a colour.
+    #expect(ContentExtractor.hexString(fromLiteral: "42891a") == "#42891A")
+}
+
 // MARK: - Files
 
 @MainActor

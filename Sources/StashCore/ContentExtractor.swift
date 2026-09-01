@@ -115,12 +115,31 @@ public enum ContentExtractor {
     }
 
     /// `#RGB`, `#RRGGBB`, `#RRGGBBAA` (with or without the `#`), and nothing else.
+    ///
+    /// Without a `#`, the digits `0-9` are all valid hex, so a bare six-digit
+    /// string is ambiguous: `428913` is both a legal colour and — far more
+    /// often on a clipboard — a one-time passcode. OTPs are commonly 6 digits
+    /// and 8-digit codes are not rare, which are exactly the accepted lengths.
+    ///
+    /// So a `#`-less candidate must contain at least one `a-f` digit to count
+    /// as a colour. That keeps `abcdef` working (colours copied without the
+    /// hash generally come from code, where letters are near-universal) while
+    /// leaving all-numeric strings as text. The cost is that a bare
+    /// all-numeric colour such as `112233` is treated as text; written with
+    /// its `#` it is still recognised, as is any `NSColor` from a picker,
+    /// which arrives through the pasteboard rather than as a string.
     static func hexString(fromLiteral candidate: String) -> String? {
+        let hadHash = candidate.hasPrefix("#")
         var body = candidate
-        if body.hasPrefix("#") { body.removeFirst() }
+        if hadHash { body.removeFirst() }
         guard [3, 6, 8].contains(body.count),
               body.allSatisfy(\.isHexDigit)
         else { return nil }
+
+        // Disambiguate bare literals from numbers (OTPs, PINs, IDs).
+        if !hadHash, !body.contains(where: { $0.isHexDigit && !$0.isNumber }) {
+            return nil
+        }
 
         if body.count == 3 {
             body = body.map { "\($0)\($0)" }.joined()

@@ -19,10 +19,15 @@ public enum StoreBootstrap {
         // Every launch, so a folder created by an older build is tightened too.
         try fileManager.restrictToOwner(supportDirectory, isDirectory: true)
         // Clipboard history has no business in a Time Machine or iCloud backup.
+        // Best-effort: failing to set the flag is no reason to refuse to start.
         var support = supportDirectory
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try support.setResourceValues(values)
+        do {
+            try support.setResourceValues(values)
+        } catch {
+            log.error("Could not exclude history from backups: \(error.localizedDescription)")
+        }
 
         let imageStore = try ImageStore(directory: StashPaths.imagesDirectory(in: supportDirectory))
         let storeURL = StashPaths.storeURL(in: supportDirectory)

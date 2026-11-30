@@ -253,9 +253,7 @@ private enum FormattedPreviewCache {
         if let last, last.id == item.persistentModelID { return last.preview }
         let preview: Preview? = item.rtfData
             .flatMap { TextPreview.formatted(rtf: $0) }
-            .flatMap { formatted in
-                (try? AttributedString(formatted.text)).map { ($0, formatted.isTruncated) }
-            }
+            .map { (AttributedString($0.text), $0.isTruncated) }
         last = (item.persistentModelID, preview)
         return preview
     }

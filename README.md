@@ -60,7 +60,18 @@ may be attributed to the wrong app.
 
 ## Install
 
-Download `Stash-<version>.dmg` from [Releases][releases], open it and drag Stash to
+With [Homebrew](https://brew.sh):
+
+```bash
+brew tap debsnil24/tap
+brew trust debsnil24/tap
+brew install --cask stash-clipboard
+```
+
+The cask is `stash-clipboard` because Homebrew already has an unrelated `stash`.
+`brew uninstall --zap --cask stash-clipboard` also deletes your history and settings.
+
+Or download `Stash-<version>.dmg` from [Releases][releases], open it and drag Stash to
 Applications.
 
 From 1.2.0 Stash is signed with a Developer ID and notarised by Apple, so it opens like

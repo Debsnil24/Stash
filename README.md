@@ -124,13 +124,31 @@ Requires macOS 26+ and Swift 6.3+ (Xcode 26). No third-party dependencies.
 ```bash
 git clone https://github.com/Debsnil24/Stash.git
 cd Stash
-swift test              # 76 tests
+swift test              # unit tests
 scripts/make-app.sh     # assembles .build/.../Stash.app
 open .build/arm64-apple-macosx/debug/Stash.app
 ```
 
 `swift run Stash` also works, but the bare executable has no bundle, so the global
 hotkey grant and the open-at-login toggle need `scripts/make-app.sh`.
+
+### Testing
+
+| Layer | Command | Covers |
+|---|---|---|
+| Unit | `swift test` | `StashCoreTests` (capture, store, settings) and `StashTests` (selection, multi-delete, expiry confirmation, update checker, shortcut validation) |
+| Store load | `STASH_PERF=1 swift test --filter storeHandlesTenThousandItems` | record, fetch, search, item cap, expiry and delete-all over 10,000 items + 300 images, with time ceilings. Skipped without `STASH_PERF=1` |
+| End to end | `scripts/e2e.sh` | A release build driven through its real clipboard, panel and store: capture, categories, concealed and credential filtering, search, paste-to-clipboard, pinned multi-delete, persistence, file permissions. Prints PASS/FAIL per scenario |
+| App load | `scripts/load.sh [copies] [interval-ms] [seeded]` | Copies captured vs written at a fast rate, RSS/CPU, panel-open and search times at 2000 items and at 20,000 seeded items |
+| CI | `.github/workflows/test.yml` | `swift build` and `swift test` on a `macos-26` runner, on every push and pull request |
+
+The two scripts need no permissions beyond what the terminal already has and never
+touch your real history: the app runs from a temporary folder (`STASH_SUPPORT_DIR`)
+in test mode (`STASH_E2E=1`), which turns off the global hotkey, the update check,
+the Accessibility prompts and ⌘V synthesis, and accepts commands over a distributed
+notification. They quit `/Applications/Stash.app` while they run (refusing if it is
+set to clear history on quit), then restore your clipboard and relaunch it. The panel
+takes keyboard focus for a few seconds while it is open.
 
 ### Cutting a release
 
@@ -163,8 +181,9 @@ shrinks — at 16 pt only the card stack survives.
 ```
 Sources/StashCore/    capture, classification, storage, settings — no AppKit UI
 Sources/Stash/        the app: panel, menu bar, hotkey, paste, settings
-Tests/                76 tests over StashCore
-scripts/              make-icon.swift, make-app.sh, release.sh
+Sources/StashSeed/    fills a throwaway history for scripts/load.sh
+Tests/                StashCoreTests and StashTests
+scripts/              make-icon.swift, make-app.sh, release.sh, e2e.sh, load.sh
 docs/                 design spec, implementation plan, audit
 ```
 

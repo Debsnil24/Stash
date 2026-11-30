@@ -31,6 +31,11 @@ final class AppModel {
         self.monitor = monitor
         self.settingsStore = settingsStore
         applyLiveSettings()
+        // A status message is cleared once the panel that showed it closes, so it
+        // never greets the next opening stale. Cleared on close rather than on open:
+        // the launch-recovery notice and background save errors are set while the
+        // panel is hidden and must survive until it has been seen once.
+        panel.onHide = { [weak self] in self?.statusMessage = nil }
     }
 
     static func live() throws -> AppModel {

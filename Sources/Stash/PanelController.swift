@@ -157,7 +157,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
     }
 
+    /// Called when a visible panel closes, by any route.
+    var onHide: (@MainActor () -> Void)?
+
     func hide(restoringFocus: Bool) {
+        if panel.isVisible { onHide?() }
         panel.orderOut(nil)
         if restoringFocus {
             previousApplication?.activate()

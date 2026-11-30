@@ -5,7 +5,7 @@ import Foundation
 /// Carbon `RegisterEventHotKey` is still the only reliable global hotkey API on macOS
 /// and needs no special permission. ⌘V is never registered here — the app only ever
 /// *synthesises* ⌘V, it does not intercept it.
-struct HotkeyShortcut: Equatable, Sendable, Codable {
+struct HotkeyShortcut: Equatable, Sendable {
     var keyCode: UInt32
     var modifiers: UInt32
 
@@ -78,8 +78,6 @@ final class HotkeyManager {
         }
     }
 
-    private(set) var current: HotkeyShortcut?
-
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     private var handler: (@MainActor () -> Void)?
@@ -124,7 +122,6 @@ final class HotkeyManager {
             unregister()
             throw RegistrationError.registrationFailed(status)
         }
-        current = shortcut
     }
 
     func unregister() {
@@ -136,6 +133,5 @@ final class HotkeyManager {
             RemoveEventHandler(eventHandler)
             self.eventHandler = nil
         }
-        current = nil
     }
 }

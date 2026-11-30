@@ -144,14 +144,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.contentView = hosting
     }
 
-    func toggle() {
-        if panel.isVisible {
-            hide(restoringFocus: true)
-        } else {
-            show()
-        }
-    }
-
     func show() {
         // Record who had focus BEFORE the panel appears — this is what paste restores to.
         previousApplication = NSWorkspace.shared.frontmostApplication
@@ -181,14 +173,5 @@ final class PanelController: NSObject, NSWindowDelegate {
             x: visible.midX - size.width / 2,
             y: visible.midY - size.height / 2 + visible.height * 0.1
         ))
-    }
-}
-
-extension NSWindow {
-    /// SwiftUI names the `Settings` scene's window with a stable identifier. Matching
-    /// on it is how the panel finds an already-created settings window to raise.
-    var isSettingsWindow: Bool {
-        guard let identifier = identifier?.rawValue else { return false }
-        return identifier.contains("Settings") || identifier.contains("Preferences")
     }
 }

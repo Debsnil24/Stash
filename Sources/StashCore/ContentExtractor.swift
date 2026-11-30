@@ -217,19 +217,13 @@ public enum ContentExtractor {
             return pngData
         }
 
-        if let tiff = pasteboard.data(forType: .tiff) {
-            if let rep = NSBitmapImageRep(data: tiff),
-               let pngData = rep.representation(using: .png, properties: [:])
-            {
-                return pngData
-            }
-            if let nsImage = NSImage(data: tiff),
-               let tiffData = nsImage.tiffRepresentation,
-               let rep = NSBitmapImageRep(data: tiffData),
-               let pngData = rep.representation(using: .png, properties: [:])
-            {
-                return pngData
-            }
+        // Raw TIFF, for a reader whose `image()` yields nothing. The variants only
+        // `NSImage` can decode were already tried through `pasteboard.image()` above.
+        if let tiff = pasteboard.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff),
+           let pngData = rep.representation(using: .png, properties: [:])
+        {
+            return pngData
         }
 
         return nil

@@ -59,3 +59,65 @@ import Testing
     try store.record(.text("after recovery"), sourceBundleID: nil, at: date)
     #expect(try store.allItems().count == 1)
 }
+
+private func permissions(_ url: URL) throws -> Int {
+    try #require(FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int)
+}
+
+@MainActor
+@Test func historyOnDiskIsOwnerOnlyAndExcludedFromBackup() throws {
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+
+    let (store, _) = try StoreBootstrap.open(supportDirectory: dir, now: Date())
+    let image = try store.record(.image(png: Fixtures.onePixelPNG), sourceBundleID: nil, at: Date())
+    let imageFile = store.imageStore.url(forFilename: try #require(image.imageFilename))
+    let settingsURL = StashPaths.settingsURL(in: dir)
+    SettingsStore(url: settingsURL).settings = AppSettings()
+
+    #expect(try permissions(dir) == 0o700)
+    #expect(try permissions(StashPaths.imagesDirectory(in: dir)) == 0o700)
+    #expect(try permissions(StashPaths.storeURL(in: dir)) == 0o600)
+    #expect(try permissions(imageFile) == 0o600)
+    #expect(try permissions(settingsURL) == 0o600)
+    #expect(try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+}
+
+@MainActor
+@Test func deletedTextDoesNotLingerInTheWriteAheadLog() throws {
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let (store, _) = try StoreBootstrap.open(supportDirectory: dir, now: Date())
+    let wal = dir.appending(path: StashPaths.storeURL(in: dir).lastPathComponent + "-wal")
+    let marker = "marker-\(UUID().uuidString)"
+
+    let item = try store.record(.text(marker), sourceBundleID: nil, at: Date())
+    // Precondition: without a checkpoint the text really is in the WAL.
+    #expect(try Data(contentsOf: wal).range(of: Data(marker.utf8)) != nil)
+
+    try store.delete(item)
+
+    let after = (try? Data(contentsOf: wal)) ?? Data()
+    #expect(after.range(of: Data(marker.utf8)) == nil)
+}
+
+@MainActor
+@Test func deleteAllRemovesCopiesOfACorruptStore() throws {
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var garbage = Data("SQLite format 3\0".utf8)
+    garbage.append(Data(repeating: 0, count: 4095))
+    try garbage.write(to: StashPaths.storeURL(in: dir))
+
+    let (store, outcome) = try StoreBootstrap.open(supportDirectory: dir, now: Date())
+    guard case .recovered(let movedTo) = outcome else {
+        Issue.record("expected recovery, got \(outcome)")
+        return
+    }
+
+    try store.deleteAll()
+
+    #expect(!FileManager.default.fileExists(atPath: movedTo.path))
+    #expect(FileManager.default.fileExists(atPath: StashPaths.storeURL(in: dir).path))
+}

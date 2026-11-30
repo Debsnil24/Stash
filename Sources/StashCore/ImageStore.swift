@@ -10,11 +10,14 @@ public final class ImageStore {
     public init(directory: URL) throws {
         self.directory = directory
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fileManager.restrictToOwner(directory, isDirectory: true)
     }
 
     public func write(png: Data) throws -> String {
         let filename = "\(UUID().uuidString).png"
-        try png.write(to: url(forFilename: filename), options: .atomic)
+        let target = url(forFilename: filename)
+        try png.write(to: target, options: .atomic)
+        try fileManager.restrictToOwner(target, isDirectory: false)
         return filename
     }
 

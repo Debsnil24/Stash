@@ -14,10 +14,20 @@ public enum StoreBootstrap {
 
     @MainActor
     public static func open(supportDirectory: URL, now: Date) throws -> (store: Store, outcome: Outcome) {
-        try FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
+        // Every launch, so a folder created by an older build is tightened too.
+        try fileManager.restrictToOwner(supportDirectory, isDirectory: true)
+        // Clipboard history has no business in a Time Machine or iCloud backup.
+        var support = supportDirectory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try support.setResourceValues(values)
+
         let imageStore = try ImageStore(directory: StashPaths.imagesDirectory(in: supportDirectory))
         let storeURL = StashPaths.storeURL(in: supportDirectory)
 
+        let opened: (store: Store, outcome: Outcome)
         do {
             let container = try Store.container(at: storeURL)
             let store = Store(container: container, imageStore: imageStore)
@@ -25,14 +35,27 @@ public enum StoreBootstrap {
             // probe with a real fetch inside the `do` — otherwise a corrupt database
             // returns `.opened` here and throws somewhere the recovery path cannot see.
             _ = try store.allItems()
-            return (store, .opened)
+            opened = (store, .opened)
         } catch {
             log.error("Store unreadable, moving aside: \(error.localizedDescription)")
             let movedTo = try moveAside(storeURL: storeURL, in: supportDirectory, now: now)
             let container = try Store.container(at: storeURL)
             let store = Store(container: container, imageStore: imageStore)
             _ = try store.allItems()
-            return (store, .recovered(movedTo: movedTo))
+            opened = (store, .recovered(movedTo: movedTo))
+        }
+
+        for url in databaseFiles(storeURL) where fileManager.fileExists(atPath: url.path) {
+            try fileManager.restrictToOwner(url, isDirectory: false)
+        }
+        return opened
+    }
+
+    /// The database and its SQLite sidecars.
+    private static func databaseFiles(_ storeURL: URL) -> [URL] {
+        let base = storeURL.lastPathComponent
+        return [base, "\(base)-shm", "\(base)-wal"].map {
+            storeURL.deletingLastPathComponent().appending(path: $0, directoryHint: .notDirectory)
         }
     }
 
@@ -53,13 +76,10 @@ public enum StoreBootstrap {
         }
         try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
 
-        let base = storeURL.lastPathComponent
-        for name in [base, "\(base)-shm", "\(base)-wal"] {
-            let source = supportDirectory.appending(path: name, directoryHint: .notDirectory)
-            guard fileManager.fileExists(atPath: source.path) else { continue }
+        for source in databaseFiles(storeURL) where fileManager.fileExists(atPath: source.path) {
             try fileManager.moveItem(
                 at: source,
-                to: destination.appending(path: name, directoryHint: .notDirectory)
+                to: destination.appending(path: source.lastPathComponent, directoryHint: .notDirectory)
             )
         }
         return destination

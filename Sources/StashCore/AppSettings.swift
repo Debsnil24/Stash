@@ -144,6 +144,9 @@ public final class SettingsStore {
                     withIntermediateDirectories: true
                 )
                 try encoder.encode(newValue).write(to: url, options: .atomic)
+                // Reapplied on every write: `.atomic` replaces the file, and with it
+                // any permissions set before.
+                try FileManager.default.restrictToOwner(url, isDirectory: false)
             } catch {
                 log.error("Could not save settings: \(error.localizedDescription)")
             }

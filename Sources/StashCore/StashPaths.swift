@@ -38,6 +38,16 @@ public enum StashPaths {
                 calendar: Calendar(identifier: .gregorian)
             )
         )
-        return "Stash-corrupt-\(stamp)"
+        return corruptStorePrefix + stamp
+    }
+
+    static let corruptStorePrefix = "Stash-corrupt-"
+}
+
+extension FileManager {
+    /// 0700 for folders, 0600 for files. Clipboard history is as private as the
+    /// clipboard it came from, so nothing here is readable by other local users.
+    func restrictToOwner(_ url: URL, isDirectory: Bool) throws {
+        try setAttributes([.posixPermissions: isDirectory ? 0o700 : 0o600], ofItemAtPath: url.path)
     }
 }

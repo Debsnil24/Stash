@@ -1,4 +1,6 @@
 import Foundation
+import os
+import SQLite3
 import SwiftData
 
 /// Persistence, ordering, dedupe. Everything here runs on the main actor because
@@ -16,6 +18,7 @@ public final class Store {
     public let imageStore: ImageStore
     private let container: ModelContainer
     private let context: ModelContext
+    private let log = Logger(subsystem: "com.debsnil.stash", category: "store")
 
     public init(container: ModelContainer, imageStore: ImageStore) {
         self.container = container
@@ -144,11 +147,56 @@ public final class Store {
     public func delete(_ item: ClipboardItem) throws {
         remove(item)
         try context.save()
+        checkpointWAL()
     }
 
+    /// Everything, including copies of an unreadable database that `StoreBootstrap`
+    /// moved aside: "clear history" should leave no history behind.
     public func deleteAll() throws {
         try allItems().forEach(remove)
         try context.save()
+        checkpointWAL()
+
+        guard let support = storeURL?.deletingLastPathComponent() else { return }
+        let fileManager = FileManager.default
+        for url in try fileManager.contentsOfDirectory(at: support, includingPropertiesForKeys: nil)
+        where url.lastPathComponent.hasPrefix(StashPaths.corruptStorePrefix) {
+            try fileManager.removeItem(at: url)
+        }
+    }
+
+    /// The database file, or nil for an in-memory store.
+    private var storeURL: URL? {
+        guard let configuration = container.configurations.first,
+              !configuration.isStoredInMemoryOnly
+        else { return nil }
+        return configuration.url
+    }
+
+    /// SQLite keeps recently written pages in `Stash.store-wal` until a checkpoint,
+    /// so text the user just deleted would otherwise stay readable there. SwiftData
+    /// offers no checkpoint hook, so a second connection runs the pragma directly.
+    /// Best-effort: a failure is logged, never thrown — the delete itself succeeded.
+    private func checkpointWAL() {
+        guard let storeURL else { return }
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(storeURL.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
+            log.error("Could not open the store to checkpoint it")
+            return
+        }
+        sqlite3_busy_timeout(db, 200)
+
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        // The pragma's first column is 1 when a reader blocked the checkpoint.
+        guard sqlite3_prepare_v2(db, "PRAGMA wal_checkpoint(TRUNCATE)", -1, &statement, nil) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW,
+              sqlite3_column_int(statement, 0) == 0
+        else {
+            log.error("WAL checkpoint did not complete: \(String(cString: sqlite3_errmsg(db)))")
+            return
+        }
     }
 
     /// The image file goes with its row, so neither outlives the other.

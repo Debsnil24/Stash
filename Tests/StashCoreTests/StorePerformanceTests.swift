@@ -23,8 +23,9 @@ func storeHandlesTenThousandItems() throws {
         try store.record(.image(png: png), sourceBundleID: nil, at: now.addingTimeInterval(-Double(index)))
     }
 
-    // Bulk insert through a second context with one save. `record()` re-fetches the
-    // whole history up to three times per call, so 10,000 of them would take minutes.
+    // Bulk insert through a second context with one save, which is far faster than
+    // 10,000 `record()` calls. Done before `store` reads anything: its display list
+    // only follows its own writes.
     let bulk = ModelContext(container)
     for index in 0..<10_000 {
         let content = CapturedContent.text("load item \(index) lorem ipsum dolor sit amet")
@@ -47,7 +48,10 @@ func storeHandlesTenThousandItems() throws {
     let all = try store.allItems()
     #expect(all.count == 10_320)
 
-    let fetch = try milliseconds { _ = try store.allItems() }
+    // Cold: a fresh store has no display list yet, so this is the SQLite fetch the
+    // app pays once at launch. Every later `allItems()` is served from memory.
+    let fetch = try milliseconds { _ = try Store(container: container, imageStore: store.imageStore).allItems() }
+    let cached = try milliseconds { _ = try store.allItems() }
     var matches: [ClipboardItem] = []
     let search = try milliseconds { matches = Store.filter(all, matching: "ITEM 9999", kind: nil) }
     let kindFilter = try milliseconds { _ = Store.filter(all, matching: "", kind: .image) }
@@ -68,17 +72,20 @@ func storeHandlesTenThousandItems() throws {
     let recordMean = recordTimes.reduce(0, +) / Double(recordTimes.count)
     print("""
     STASH_PERF (ms) record mean \(fmt(recordMean)) max \(fmt(recordTimes.max()!)) | \
-    allItems \(fmt(fetch)) | search \(fmt(search)) | kind filter \(fmt(kindFilter)) | \
+    allItems cold \(fmt(fetch)) cached \(fmt(cached)) | search \(fmt(search)) | kind filter \(fmt(kindFilter)) | \
     cap→5000 \(fmt(cap)) | expiry \(fmt(expiry)) | deleteAll \(fmt(deleteAll))
     """)
 
-    #expect(recordMean < 750)
-    #expect(fetch < 500)
-    #expect(search < 200)
+    // Measured on an M-series Mac, debug build: record 3.5, cold fetch 85, search 12,
+    // cap 185, expiry 105, deleteAll 70.
+    #expect(recordMean < 20)
+    #expect(fetch < 400)
+    #expect(cached < 5)
+    #expect(search < 60)
     #expect(kindFilter < 50)
-    #expect(cap < 1_500)
-    #expect(expiry < 1_000)
-    #expect(deleteAll < 1_000)
+    #expect(cap < 1_000)
+    #expect(expiry < 500)
+    #expect(deleteAll < 500)
 }
 
 @MainActor

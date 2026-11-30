@@ -20,6 +20,18 @@ public final class Store {
     private let context: ModelContext
     private let log = Logger(subsystem: "com.debsnil.stash", category: "store")
 
+    /// History in display order, fetched once and then kept in step by every write
+    /// below, so the panel can reopen and search without going back to SQLite. `nil`
+    /// until first read, and again after `save()`, which cannot tell what changed.
+    /// Assumes this `Store` is the only writer while the app runs: a second context
+    /// (the seeding tool, a test's bulk insert) must finish before the first read.
+    private var displayed: [ClipboardItem]? {
+        didSet { revision &+= 1 }
+    }
+    /// Bumped whenever `allItems()` may return something different, so callers can
+    /// skip recomputing what they derive from it.
+    public private(set) var revision = 0
+
     public init(container: ModelContainer, imageStore: ImageStore) {
         self.container = container
         self.imageStore = imageStore
@@ -48,20 +60,41 @@ public final class Store {
     /// did not move the row to the top made the pin look broken — it only exempted
     /// the item from the cap.
     /// The pinned/unpinned split is done in memory: `SortDescriptor` cannot sort on a
-    /// `Bool` key path, and a stable partition of at most 500 rows costs nothing.
+    /// `Bool` key path, and the stable partition runs once per fetch, not per call.
     public func allItems() throws -> [ClipboardItem] {
-        let byRecency = try itemsByRecency()
-        return byRecency.filter(\.isPinned) + byRecency.filter { !$0.isPinned }
+        if let displayed { return displayed }
+        let byRecency = try context.fetch(byRecency())
+        let ordered = byRecency.filter(\.isPinned) + byRecency.filter { !$0.isPinned }
+        displayed = ordered
+        return ordered
     }
 
-    /// Eviction order, independent of display order: oldest-copied last, pins ignored.
+    /// Eviction order, independent of display order: newest-copied first, pins ignored.
     /// `allItems()` sorts pins to the front, which would otherwise make the cap and the
     /// image budget evict the *newest* unpinned rows.
-    private func itemsByRecency() throws -> [ClipboardItem] {
-        let descriptor = FetchDescriptor<ClipboardItem>(
-            sortBy: [SortDescriptor(\.lastCopiedAt, order: .reverse)]
-        )
-        return try context.fetch(descriptor)
+    private func byRecency(_ predicate: Predicate<ClipboardItem>? = nil) -> FetchDescriptor<ClipboardItem> {
+        FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\.lastCopiedAt, order: .reverse)])
+    }
+
+    /// Display order: pinned before unpinned, then newest-copied first.
+    private static func precedes(_ lhs: ClipboardItem, _ rhs: ClipboardItem) -> Bool {
+        lhs.isPinned != rhs.isPinned ? lhs.isPinned : lhs.lastCopiedAt > rhs.lastCopiedAt
+    }
+
+    /// Moves `item` (or inserts a new one) to where display order puts it. Binary
+    /// search: a linear scan reads model properties row by row, about 15 ms past
+    /// 20,000 pinned rows to place a new unpinned one.
+    private func reposition(_ item: ClipboardItem) {
+        guard var list = displayed else { return }
+        displayed = nil   // release the stored copy so the edits below happen in place
+        list.removeAll { $0 === item }
+        var low = list.startIndex, high = list.endIndex
+        while low < high {
+            let mid = (low + high) / 2
+            if Self.precedes(item, list[mid]) { high = mid } else { low = mid + 1 }
+        }
+        list.insert(item, at: low)
+        displayed = list
     }
 
     /// Insert, or promote an existing row with the same content hash to the top.
@@ -76,6 +109,7 @@ public final class Store {
             existing.lastCopiedAt = date
             if let sourceBundleID { existing.sourceBundleID = sourceBundleID }
             try context.save()
+            reposition(existing)
             return existing
         }
 
@@ -99,6 +133,7 @@ public final class Store {
         )
         context.insert(item)
         try context.save()
+        reposition(item)
         try enforceItemCap()
         try enforceImageBudget()
         try enforceExpiry(now: date)
@@ -114,14 +149,18 @@ public final class Store {
     }
 
     /// Persist pending changes made directly on a fetched item (e.g. `isPinned`).
+    /// The display order may have changed in ways the store cannot see, so the next
+    /// `allItems()` refetches.
     public func save() throws {
         try context.save()
+        displayed = nil
     }
 
-    /// Filtering happens in memory. At a 500-item cap this is instantaneous and
-    /// keeps the search semantics (case/diacritic-insensitive substring) out of the
-    /// predicate language. Takes the list the caller already holds, so per-category
-    /// counts and the filtered list come from one fetch.
+    /// Filtering happens in memory, over the list the caller already holds, so
+    /// per-category counts and the filtered list come from one read and a keystroke
+    /// never touches SQLite. `localizedStandardContains` is the case- and
+    /// diacritic-insensitive substring match Finder uses; it is about four times faster
+    /// than `range(of:options:)` with the same flags, which matters at 20,000 rows.
     public static func filter(
         _ items: [ClipboardItem],
         matching query: String,
@@ -134,18 +173,18 @@ public final class Store {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return items }
         return items.filter {
-            guard let text = $0.text else { return false }
-            return text.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            $0.text?.localizedStandardContains(trimmed) ?? false
         }
     }
 
     public func setPinned(_ pinned: Bool, on item: ClipboardItem) throws {
         item.isPinned = pinned
         try context.save()
+        reposition(item)
     }
 
     public func delete(_ item: ClipboardItem) throws {
-        remove(item)
+        remove([item])
         try context.save()
         checkpointWAL()
     }
@@ -153,7 +192,7 @@ public final class Store {
     /// Everything, including copies of an unreadable database that `StoreBootstrap`
     /// moved aside: "clear history" should leave no history behind.
     public func deleteAll() throws {
-        try allItems().forEach(remove)
+        remove(try allItems())
         try context.save()
         checkpointWAL()
 
@@ -199,35 +238,50 @@ public final class Store {
         }
     }
 
-    /// The image file goes with its row, so neither outlives the other.
-    private func remove(_ item: ClipboardItem) {
-        if let filename = item.imageFilename {
-            _ = try? imageStore.delete(filename: filename)
+    /// The image file goes with its row, so neither outlives the other. Takes a batch
+    /// so the display list is filtered once, not once per evicted row.
+    private func remove(_ items: [ClipboardItem]) {
+        guard !items.isEmpty else { return }
+        for item in items {
+            if let filename = item.imageFilename {
+                _ = try? imageStore.delete(filename: filename)
+            }
+            context.delete(item)
         }
-        context.delete(item)
+        guard var list = displayed else { return }
+        displayed = nil
+        let gone = Set(items.map(ObjectIdentifier.init))
+        list.removeAll { gone.contains(ObjectIdentifier($0)) }
+        displayed = list
     }
 
     /// A second, independent budget. Evicts oldest image rows (and their files) until
     /// unpinned image bytes fit. Pinned images never count and are never evicted.
+    /// Reads only unpinned image rows, which the item cap already bounds.
     public func enforceImageBudget() throws {
-        let images = try itemsByRecency().filter { $0.imageFilename != nil }
-        var unpinnedBytes = images.filter { !$0.isPinned }.reduce(0) { $0 + $1.imageByteCount }
+        let images = try context.fetch(byRecency(#Predicate { $0.imageFilename != nil && !$0.isPinned }))
+        var unpinnedBytes = images.reduce(0) { $0 + $1.imageByteCount }
         guard unpinnedBytes > imageBudgetBytes else { return }
 
-        for item in images.reversed() where !item.isPinned {   // oldest first
+        var doomed: [ClipboardItem] = []
+        for item in images.reversed() {   // oldest first
             guard unpinnedBytes > imageBudgetBytes else { break }
             unpinnedBytes -= item.imageByteCount
-            remove(item)
+            doomed.append(item)
         }
+        remove(doomed)
         try context.save()
     }
 
     /// Keep at most `itemCap` unpinned items, oldest by last-copied evicted first.
     /// Pinned items do not count toward the cap and are never evicted.
+    /// Counts first, so the common case (under the cap) never loads a row.
     public func enforceItemCap() throws {
-        let unpinned = try itemsByRecency().filter { !$0.isPinned }
-        guard unpinned.count > itemCap else { return }
-        unpinned.dropFirst(itemCap).forEach(remove)
+        let unpinned = #Predicate<ClipboardItem> { !$0.isPinned }
+        guard try context.fetchCount(FetchDescriptor(predicate: unpinned)) > itemCap else { return }
+        var overflow = byRecency(unpinned)
+        overflow.fetchOffset = itemCap
+        remove(try context.fetch(overflow))
         try context.save()
     }
 
@@ -236,9 +290,10 @@ public final class Store {
     /// budget. A no-op when expiry is off.
     public func enforceExpiry(now: Date) throws {
         guard let expiryInterval else { return }
-        let stale = try expirable(before: now.addingTimeInterval(-expiryInterval))
+        let cutoff = now.addingTimeInterval(-expiryInterval)
+        let stale = try context.fetch(FetchDescriptor(predicate: expirable(before: cutoff)))
         guard !stale.isEmpty else { return }
-        stale.forEach(remove)
+        remove(stale)
         try context.save()
     }
 
@@ -246,10 +301,10 @@ public final class Store {
     /// without actually deleting them. Used by the pre-change warning dialog so the
     /// user sees an accurate number before committing a shorter expiry duration.
     public func countExpirable(threshold: TimeInterval, now: Date) throws -> Int {
-        try expirable(before: now.addingTimeInterval(-threshold)).count
+        try context.fetchCount(FetchDescriptor(predicate: expirable(before: now.addingTimeInterval(-threshold))))
     }
 
-    private func expirable(before cutoff: Date) throws -> [ClipboardItem] {
-        try itemsByRecency().filter { !$0.isPinned && $0.lastCopiedAt < cutoff }
+    private func expirable(before cutoff: Date) -> Predicate<ClipboardItem> {
+        #Predicate { !$0.isPinned && $0.lastCopiedAt < cutoff }
     }
 }

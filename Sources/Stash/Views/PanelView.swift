@@ -54,8 +54,14 @@ struct PanelView: View {
             )
         }
         .onDisappear { model.panel.uninstallKeyMonitor() }
-        .onChange(of: model.searchText) { model.refresh() }
-        .onChange(of: model.kindFilter) { model.refresh() }
+        .onChange(of: model.searchText) {
+            model.resetSelection()
+            model.refresh()
+        }
+        .onChange(of: model.kindFilter) {
+            model.resetSelection()
+            model.refresh()
+        }
         .alert(
             "Grant Accessibility to paste automatically",
             isPresented: Binding(

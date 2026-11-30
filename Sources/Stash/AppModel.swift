@@ -325,6 +325,7 @@ final class AppModel {
         } else {
             searchText = ""
             kindFilter = nil
+            resetSelection()
             refresh()
             panel.show()
         }
@@ -356,7 +357,8 @@ final class AppModel {
             return
         }
 
-        statusMessage = "Accessibility is off, so the item was only copied — press ⌘V to paste it."
+        // The HUD, not `statusMessage`: the panel is already closed by now.
+        PasteHUD.show("Accessibility is off, so the item was only copied — press ⌘V to paste it.")
 
         Paster.promptForTrust()
         guard !settingsStore.settings.hasShownAccessibilityExplainer else { return }
@@ -400,6 +402,15 @@ final class AppModel {
         selectedIDs.isEmpty
             ? item.persistentModelID == selectedItem?.persistentModelID
             : selectedIDs.contains(item.persistentModelID)
+    }
+
+    /// Back to the top row, nothing else selected. For a new list (search, filter,
+    /// reopening), where the old row index points at some unrelated item. Not done
+    /// in `refresh()`, which also runs after pin, delete and paste and must keep the
+    /// cursor where it was.
+    func resetSelection() {
+        selectedIndex = 0
+        selectedIDs = []
     }
 
     /// Plain click: this row alone becomes the selection and the anchor.
@@ -475,12 +486,14 @@ final class AppModel {
                 ? "An image cannot be combined with anything — paste it on its own."
                 : "Images cannot be combined into one paste — select them one at a time."
         case .pasted(let outcome, let skippedImages):
-            reportAccessibility(outcome)
             if skippedImages > 0 {
-                statusMessage = skippedImages == 1
+                PasteHUD.show(skippedImages == 1
                     ? "Pasted as one block. One image was left out — images cannot be joined with text."
-                    : "Pasted as one block. \(skippedImages) images were left out — images cannot be joined with text."
+                    : "Pasted as one block. \(skippedImages) images were left out — images cannot be joined with text.")
             }
+            // After the skipped-images note, so "press ⌘V" wins when both apply: it
+            // is the one the user has to act on.
+            reportAccessibility(outcome)
         }
     }
 
@@ -490,13 +503,22 @@ final class AppModel {
         paste(items[index])
     }
 
-    /// ⌘⌫ deletes everything selected, not just the cursor row.
+    /// ⌘⌫ deletes everything selected, not just the cursor row. A multi-delete
+    /// skips pinned rows: there is no undo, and a pin is an explicit "keep this".
+    /// Deleting a single pinned row, which the user pointed at directly, still works.
     func deleteSelected() {
-        let doomed = selectedItems
-        guard !doomed.isEmpty else { return }
+        let selection = selectedItems
+        guard selection.count > 1 else {
+            selection.first.map(delete)
+            return
+        }
+        let doomed = selection.filter { !$0.isPinned }
         selectedIDs = []
-        for item in doomed {
-            delete(item)
+        doomed.forEach(delete)
+
+        let kept = selection.count - doomed.count
+        if kept > 0 {
+            statusMessage = "\(doomed.count) deleted, \(kept) pinned kept. Unpin an item to delete it."
         }
     }
 }

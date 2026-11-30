@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import StashCore
@@ -120,4 +121,28 @@ private func permissions(_ url: URL) throws -> Int {
 
     #expect(!FileManager.default.fileExists(atPath: movedTo.path))
     #expect(FileManager.default.fileExists(atPath: StashPaths.storeURL(in: dir).path))
+}
+
+/// A database written by Stash 1.2.0 (text, formatted text, link, pinned image) must
+/// open as-is, not be moved aside as unreadable. Guards every future schema change.
+@MainActor
+@Test func bootstrapOpensAStoreWrittenByVersion120() throws {
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let fixture = try #require(Bundle.module.url(forResource: "Stash-1.2.0", withExtension: "store", subdirectory: "Fixtures"))
+    try FileManager.default.copyItem(at: fixture, to: StashPaths.storeURL(in: dir))
+
+    let (store, outcome) = try StoreBootstrap.open(supportDirectory: dir, now: Date())
+
+    #expect(outcome == .opened)
+    let items = try store.allItems()
+    #expect(items.map(\.kind) == [.image, .link, .text, .text])
+    #expect(items.map(\.text) == [nil, "https://example.com/1.2.0", Fixtures.sampleRTFPlainText, "plain text from 1.2.0"])
+    #expect(items[0].isPinned && items[0].imageFilename != nil && items[0].imageByteCount > 0)
+    let rtf = try #require(items[2].rtfData)
+    #expect(NSAttributedString(rtf: rtf, documentAttributes: nil)?.string == Fixtures.sampleRTFPlainText)
+    #expect(items[3].sourceBundleID == "com.apple.Notes")
+
+    try store.record(.text("after the upgrade"), sourceBundleID: nil, at: Date())
+    #expect(try store.allItems().count == 5)
 }

@@ -11,6 +11,29 @@ has no section here, the release stops rather than shipping empty notes.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-30
+
+### Added
+
+- **Clipboard item expiry.** Settings › Expiry can delete items older than a set number
+  of days (1–365, with week and month presets). Pinned items are never expired. It is
+  off by default, so updating does not delete anyone's history, and turning it on
+  warns you before anything is removed. Stale items are swept at launch and once a day.
+
+### Fixed
+
+- **One-time codes no longer land in Colors.** A bare six- or eight-digit code is valid
+  hex, so OTPs were being filed as colour swatches. Without a `#`, a string now needs at
+  least one a–f letter to count as a colour. `#112233` still works; `112233` is now text.
+- **The expiry presets now apply** when clicked.
+- **No more scroll jump** when right-clicking a row or showing very long text.
+
+### Changed
+
+- **Install instructions match current macOS.** Since macOS 15, right-click → Open no
+  longer gets past Gatekeeper for apps that are not notarised; the README and release
+  notes now describe the Privacy & Security › Open Anyway step instead.
+
 ## [1.1.0] - 2026-08-05
 
 ### Added

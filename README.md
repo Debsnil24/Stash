@@ -63,13 +63,18 @@ may be attributed to the wrong app.
 Download `Stash-<version>.dmg` from [Releases][releases], open it and drag Stash to
 Applications.
 
-Stash is signed but **not notarised** — there is no paid Apple Developer account behind
-it. The first launch therefore needs one extra step:
+Stash is signed but **not notarised** yet, so macOS blocks the first launch. To allow
+it, once:
 
-> **Right-click Stash.app → Open**, then confirm.
-> Only needed once.
+1. Open Stash. macOS says it can't verify the app — click **Done**.
+2. Open **System Settings › Privacy & Security** and scroll down to the
+   *"Stash" was blocked* message.
+3. Click **Open Anyway**, enter your password, then click **Open**.
 
-If macOS reports the app is *damaged*, the quarantine flag needs clearing:
+(The old right-click → Open shortcut stopped working in macOS 15.)
+
+If macOS reports the app is *damaged*, or you prefer the terminal, clear the quarantine
+flag instead:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Stash.app

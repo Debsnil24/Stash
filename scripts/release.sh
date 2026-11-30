@@ -4,7 +4,7 @@
 #
 #   scripts/release.sh 1.0.0
 #
-# Without a Developer ID the DMG still works — colleagues right-click → Open once, or
+# Without a Developer ID the DMG still works — users allow it once in Privacy & Security › Open Anyway, or
 # run the xattr command the README documents. Notarisation is skipped, not faked.
 set -euo pipefail
 
@@ -83,7 +83,7 @@ if [[ -n "$IDENTITY" ]] && xcrun notarytool history --keychain-profile stash-not
   echo "==> Notarised and stapled"
 else
   echo "==> Skipping notarisation (no Developer ID identity or no 'stash-notary' profile)"
-  echo "    The DMG is ad-hoc signed. First launch on another Mac needs right-click → Open."
+  echo "    The DMG is not notarised. First launch on another Mac needs Privacy & Security › Open Anyway."
 fi
 
 # Assemble the release notes: the install instructions people need first, then this
@@ -94,11 +94,15 @@ fi
 
 Open the DMG and drag Stash to Applications.
 
-Stash is signed but **not notarised**, so the first launch needs one extra step:
+Stash is signed but **not notarised** yet, so macOS blocks the first launch. To allow
+it, once:
 
-> **Right-click Stash.app → Open**, then confirm. Only needed once.
+1. Open Stash. macOS says it can't verify the app — click **Done**.
+2. Open **System Settings › Privacy & Security** and scroll down to the
+   *"Stash" was blocked* message.
+3. Click **Open Anyway**, enter your password, then click **Open**.
 
-If macOS says the app is damaged:
+If macOS says the app is damaged, or you prefer the terminal:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Stash.app

@@ -11,6 +11,19 @@ has no section here, the release stops rather than shipping empty notes.
 
 ## [Unreleased]
 
+## [1.2.1]
+
+### Changed
+
+- **Copying stays fast however long your history gets.** Saving a copy no longer
+  re-reads your whole history, so it takes a few milliseconds whether you keep 50 items
+  or 20,000 pinned ones, and Stash no longer spikes the CPU while you copy.
+- **The panel opens and searches instantly on large histories.** Stash keeps the list in
+  memory instead of reloading it from disk on every open and every keystroke.
+- **Less memory for formatted copies.** Large formatting (rich text from web pages and
+  documents) is kept in files beside the history and loaded only for the items you
+  are looking at. Your existing history carries over unchanged.
+
 ## [1.2.0] - 2026-11-30
 
 ### Added

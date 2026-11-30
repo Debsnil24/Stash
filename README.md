@@ -112,7 +112,9 @@ the exact block before you paste it.
 ## Settings
 
 **General** — open at login, update check at launch, paste as plain text, history
-limit (50–2000 items), clear history on quit.
+limit (50–2000 items), clear history on quit, and **Expiry**: optionally delete
+unpinned items once they are older than a set number of days (1–365, off by default).
+Stash asks before a change that would delete items straight away.
 **Shortcut** — rebind the global hotkey by pressing the combination you want. Stash
 warns you when a combination is reserved by macOS or shadows a common app shortcut.
 **Privacy** — the excluded-apps list.
@@ -121,6 +123,7 @@ warns you when a combination is reserved by macOS or shadows a common app shortc
 ## Limits
 
 - **500 unpinned items** by default, adjustable to 2000. Pinned items are exempt.
+- **Optional expiry** after 1–365 days, off by default. Pinned items are exempt.
 - **500 MB of images**, oldest evicted first. Pinned images are exempt.
 - **32 MB per image**. Anything larger is skipped rather than stored.
 

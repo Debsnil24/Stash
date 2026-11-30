@@ -70,7 +70,16 @@ final class PasteCoordinator {
         guard Paster.isTrusted else { return .copiedOnly }
 
         // Give the previous app a moment to become frontmost before the keystroke lands.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+        // The keystroke goes to whatever is frontmost then, so it is only sent if that
+        // is still the app the user opened the panel from — never to an app that
+        // grabbed focus in between.
+        let target = panel.previousApplication?.processIdentifier
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let target, NSWorkspace.shared.frontmostApplication?.processIdentifier == target else {
+                PasteHUD.show("Copied. The app you were in didn’t come back to the front, so press ⌘V to paste.")
+                return
+            }
             Paster.synthesizeCommandV()
         }
         return .pasted

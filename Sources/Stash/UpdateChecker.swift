@@ -59,7 +59,7 @@ final class UpdateChecker {
             if Self.isNewer(latest, than: current) {
                 state = .available(
                     version: latest,
-                    url: URL(string: release.htmlURL) ?? Self.releasesURL
+                    url: Self.releasePageURL(release.htmlURL)
                 )
             } else {
                 state = .upToDate
@@ -68,6 +68,16 @@ final class UpdateChecker {
             log.error("Update check failed: \(error.localizedDescription)")
             state = .failed("Could not reach GitHub.")
         }
+    }
+
+    /// The download button opens this URL, and it arrives over the network, so only
+    /// an https page on github.com is trusted. Anything else gets the fixed
+    /// releases page.
+    private static func releasePageURL(_ candidate: String) -> URL {
+        guard let url = URL(string: candidate), url.scheme == "https", url.host() == "github.com" else {
+            return releasesURL
+        }
+        return url
     }
 
     /// Numeric comparison, so 1.10.0 correctly beats 1.9.0 — which a plain string

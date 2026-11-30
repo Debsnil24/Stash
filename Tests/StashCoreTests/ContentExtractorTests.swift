@@ -272,8 +272,11 @@ import Testing
 }
 
 @MainActor
-@Test func multiFrameImageIsRejected() throws {
+@Test func everyFrameCountsTowardTheAreaLimit() throws {
+    // An NSImage with 1x and 2x representations serialises to a two-frame TIFF, so
+    // multi-frame images are ordinary; what matters is their combined size.
     let frame = try #require(NSBitmapImageRep(data: Fixtures.onePixelPNG)?.cgImage)
+    let frameArea = frame.width * frame.height
     let output = NSMutableData()
     let destination = try #require(CGImageDestinationCreateWithData(output, "public.tiff" as CFString, 2, nil))
     CGImageDestinationAddImage(destination, frame, nil)
@@ -282,7 +285,16 @@ import Testing
 
     let pasteboard = FakePasteboard()
     pasteboard.set([.tiff: output as Data])
-    #expect(ContentExtractor.extract(from: pasteboard) == .empty)
+
+    // Each frame fits on its own; the two together do not.
+    #expect(ContentExtractor.extract(from: pasteboard, maxImagePixelArea: frameArea * 2 - 1)
+        == .imageTooLarge(byteCount: output.length))
+    guard case .captured(let content) = ContentExtractor.extract(from: pasteboard),
+          case .image = content.payload
+    else {
+        Issue.record("expected a small two-frame image to be captured")
+        return
+    }
 }
 
 @MainActor

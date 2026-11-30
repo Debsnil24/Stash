@@ -218,37 +218,64 @@ public enum ContentExtractor {
 
     // MARK: - Images
 
-    /// The PNG or TIFF flavour, validated from its header before any pixel is
-    /// decoded: a few KB of image data can declare a bitmap that takes gigabytes to
-    /// decode. Anything unreadable, multi-frame or too large is rejected rather than
-    /// handed to a decoder. `nil` means the pasteboard carries no image at all.
+    /// Image flavours, in preference order. All are read through ImageIO.
+    private static let imageTypes: [NSPasteboard.PasteboardType] = [
+        .png, .tiff, .init("public.jpeg"), .init("public.heic"),
+    ]
+
+    /// An image flavour, validated from its headers before any pixel is decoded: a
+    /// few KB of image data can declare a bitmap that takes gigabytes to decode.
+    /// Every frame is checked — an `NSImage` with 1x and 2x representations
+    /// serialises to a multi-frame TIFF — and their total area is capped. Data whose
+    /// size cannot be read is never handed to a decoder. `nil` means the pasteboard
+    /// carries no image at all.
     ///
     /// PNG is kept as-is. Anything else (TIFF is what screenshots and most apps put
-    /// on the pasteboard) is decoded by the same validated `CGImageSource` and
-    /// re-encoded once, so the store only ever holds PNGs. ImageIO also reads the
-    /// macOS 26 screenshot TIFFs that `NSBitmapImageRep` rejects.
+    /// on the pasteboard) has its first frame decoded by the same validated
+    /// `CGImageSource` and re-encoded once, so the store only ever holds PNGs.
     @MainActor
     private static func extractImage(
         from pasteboard: PasteboardReading,
         maxImageBytes: Int,
         maxPixelArea: Int
     ) -> ExtractionResult? {
-        guard let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) else { return nil }
+        var sawImage = false
+        for type in imageTypes {
+            guard let data = pasteboard.data(forType: type) else { continue }
+            sawImage = true
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let sizes = frameSizes(of: source)
+            else { continue }   // unreadable: try the next flavour, never decode it
 
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) == 1,
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int
-        else {
-            log.notice("Skipping an image whose header is unreadable or holds several frames")
-            return .empty
+            let area = sizes.reduce(0) { $0 + $1.width * $1.height }
+            guard sizes.allSatisfy({ max($0.width, $0.height) <= maxImagePixelDimension }),
+                  area <= maxPixelArea
+            else {
+                log.notice("Skipping image of \(sizes.count) frame(s), \(area) pixels: over the size limit")
+                return .imageTooLarge(byteCount: data.count)
+            }
+            return encodedImage(from: source, original: data, maxImageBytes: maxImageBytes)
         }
-        guard max(width, height) <= maxImagePixelDimension, width * height <= maxPixelArea else {
-            log.notice("Skipping image of \(width)×\(height) pixels: over the dimension limit")
-            return .imageTooLarge(byteCount: data.count)
-        }
+        if sawImage { log.notice("Skipping an image whose header could not be read") }
+        return sawImage ? .empty : nil
+    }
 
+    /// Pixel size of every frame, from the headers alone. Nil if any is unreadable.
+    private static func frameSizes(of source: CGImageSource) -> [(width: Int, height: Int)]? {
+        let count = CGImageSourceGetCount(source)
+        guard count > 0 else { return nil }
+        var sizes: [(width: Int, height: Int)] = []
+        for index in 0..<count {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int
+            else { return nil }
+            sizes.append((width, height))
+        }
+        return sizes
+    }
+
+    private static func encodedImage(from source: CGImageSource, original data: Data, maxImageBytes: Int) -> ExtractionResult {
         let png: Data
         if CGImageSourceGetType(source) == UTType.png.identifier as CFString {
             png = data

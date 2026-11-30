@@ -204,7 +204,7 @@ everything that needs AppKit.
 ## Docs
 
 - [Design spec](docs/superpowers/specs/2026-07-28-clipboard-manager-design.md)
-- [Implementation plan](docs/superpowers/plans/2026-07-28-stashapp-manager.md)
+- [Implementation plan](docs/superpowers/plans/2026-07-28-stash-clipboard-manager.md)
 - [Changelog](CHANGELOG.md) — what changed in each version
 - [Audit](docs/audit-2026-08-05.md)
 

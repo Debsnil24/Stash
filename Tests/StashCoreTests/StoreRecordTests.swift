@@ -137,3 +137,44 @@ private func makeStore() throws -> (Store, URL) {
     #expect(try store.allItems().count == 1)
     #expect(try store.imageStore.existingFilenames().count == 1)
 }
+
+/// `allItems()` is served from a list the store keeps in step with its own writes.
+/// After every kind of write, it must match what a fresh fetch returns.
+@MainActor
+@Test func cachedOrderMatchesAFreshFetchAfterEveryWrite() throws {
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let container = try Store.inMemoryContainer()
+    let images = try ImageStore(directory: dir.appending(path: "images"))
+    let store = Store(container: container, imageStore: images)
+    store.itemCap = 4
+    store.expiryInterval = 1_000
+    _ = try store.allItems()   // start the cache before the first write
+
+    func expectFresh(_ step: Comment) throws {
+        let fresh = try Store(container: container, imageStore: images).allItems()
+        #expect(try store.allItems().map(\.contentHash) == fresh.map(\.contentHash), step)
+    }
+
+    let base = Date(timeIntervalSince1970: 10_000)
+    for index in 0..<4 {
+        try store.record(.text("item \(index)"), sourceBundleID: nil, at: base + Double(index))
+    }
+    try expectFresh("insert")
+    try store.record(.text("item 0"), sourceBundleID: nil, at: base + 10)
+    try expectFresh("promote")
+    let pinned = try store.allItems()[2]
+    try store.setPinned(true, on: pinned)
+    try expectFresh("pin")
+    try store.record(.image(png: Fixtures.onePixelPNG), sourceBundleID: nil, at: base + 11)
+    try store.record(.text("item 5"), sourceBundleID: nil, at: base + 12)
+    try expectFresh("cap eviction")
+    try store.setPinned(false, on: pinned)
+    try expectFresh("unpin")
+    try store.delete(try store.allItems()[1])
+    try expectFresh("delete")
+    // Past the cap again, and everything but the new row is past the expiry age.
+    try store.record(.text("late"), sourceBundleID: nil, at: base + 1_200)
+    try expectFresh("cap and expiry")
+    #expect(try store.allItems().map(\.text) == ["late"])
+}

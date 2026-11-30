@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import StashCore
@@ -38,6 +39,10 @@ import Testing
     var garbage = Data("SQLite format 3\0".utf8)
     garbage.append(Data(repeating: 0, count: 4095))
     try garbage.write(to: storeURL)
+    // Core Data's folder of externally stored values (large formatted copies).
+    let externalData = dir.appending(path: ".Stash_SUPPORT/_EXTERNAL_DATA")
+    try FileManager.default.createDirectory(at: externalData, withIntermediateDirectories: true)
+    try Data("old formatting".utf8).write(to: externalData.appending(path: "blob"))
 
     var components = DateComponents()
     components.year = 2026
@@ -53,6 +58,8 @@ import Testing
     }
     #expect(movedTo.lastPathComponent == "Stash-corrupt-2026-07-28")
     #expect(FileManager.default.fileExists(atPath: movedTo.path))
+    #expect(FileManager.default.fileExists(atPath: movedTo.appending(path: ".Stash_SUPPORT/_EXTERNAL_DATA/blob").path))
+    #expect(!FileManager.default.fileExists(atPath: externalData.appending(path: "blob").path))
     #expect(try store.allItems().isEmpty)
 
     // And the fresh store works.
@@ -120,4 +127,53 @@ private func permissions(_ url: URL) throws -> Int {
 
     #expect(!FileManager.default.fileExists(atPath: movedTo.path))
     #expect(FileManager.default.fileExists(atPath: StashPaths.storeURL(in: dir).path))
+}
+
+/// A database written by Stash 1.2.0 (text, formatted text, link, pinned image) must
+/// open as-is, not be moved aside as unreadable. Guards every future schema change.
+@MainActor
+@Test func bootstrapOpensAStoreWrittenByVersion120() throws {
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let fixture = try #require(Bundle.module.url(forResource: "Stash-1.2.0", withExtension: "store", subdirectory: "Fixtures"))
+    try FileManager.default.copyItem(at: fixture, to: StashPaths.storeURL(in: dir))
+
+    let (store, outcome) = try StoreBootstrap.open(supportDirectory: dir, now: Date())
+
+    #expect(outcome == .opened)
+    let items = try store.allItems()
+    #expect(items.map(\.kind) == [.image, .link, .text, .text])
+    #expect(items.map(\.text) == [nil, "https://example.com/1.2.0", Fixtures.sampleRTFPlainText, "plain text from 1.2.0"])
+    #expect(items[0].isPinned && items[0].imageFilename != nil && items[0].imageByteCount > 0)
+    let rtf = try #require(items[2].rtfData)
+    #expect(NSAttributedString(rtf: rtf, documentAttributes: nil)?.string == Fixtures.sampleRTFPlainText)
+    #expect(items[3].sourceBundleID == "com.apple.Notes")
+
+    try store.record(.text("after the upgrade"), sourceBundleID: nil, at: Date())
+    #expect(try store.allItems().count == 5)
+}
+
+/// Large formatting is kept in a file beside the database. It must read back intact
+/// after a relaunch, and deleting the item must delete the file: deleted history
+/// should not stay readable on disk.
+@MainActor
+@Test func largeFormattingIsStoredOutsideTheDatabaseAndDeletedWithItsItem() throws {
+    let dir = try Fixtures.temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var rtf = Fixtures.sampleRTF
+    rtf.append(Data(repeating: 0x20, count: 300_000))
+    let externalData = dir.appending(path: ".Stash_SUPPORT/_EXTERNAL_DATA")
+    let externalFiles = { (try? FileManager.default.contentsOfDirectory(atPath: externalData.path)) ?? [] }
+
+    do {
+        let (store, _) = try StoreBootstrap.open(supportDirectory: dir, now: Date())
+        try store.record(.text("big", rtf: rtf), sourceBundleID: nil, at: Date())
+    }
+    #expect(externalFiles().count == 1)
+
+    let (store, _) = try StoreBootstrap.open(supportDirectory: dir, now: Date())
+    let item = try #require(try store.allItems().first)
+    #expect(item.rtfData == rtf)
+    try store.delete(item)
+    #expect(externalFiles().isEmpty)
 }

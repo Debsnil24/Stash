@@ -29,7 +29,7 @@ private struct Harness {
 }
 
 @MainActor
-@Test func firstTickRecordsWhateverIsAlreadyOnThePasteboard() throws {
+@Test func firstTickWithoutStartRecordsWhateverIsOnThePasteboard() throws {
     let harness = try Harness()
     defer { harness.cleanUp() }
 
@@ -125,6 +125,33 @@ private struct Harness {
 
     #expect(monitor.tick(now: Date(timeIntervalSince1970: 1))
             == .skippedOversizedImage(byteCount: Fixtures.onePixelPNG.count))
+    #expect(try harness.store.allItems().isEmpty)
+}
+
+@MainActor
+@Test func startIgnoresWhatWasAlreadyOnThePasteboard() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    harness.pasteboard.setText("copied before Stash launched")
+    harness.monitor.start()
+    defer { harness.monitor.stop() }
+
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .noChange)
+    #expect(try harness.store.allItems().isEmpty)
+
+    harness.pasteboard.setText("copied after")
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 2))
+            == .recorded(hash: CapturedContent.text("copied after").contentHash))
+}
+
+@MainActor
+@Test func textThatLooksLikeACredentialIsNotRecorded() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    harness.pasteboard.setText("export AWS_ACCESS_KEY_ID=AKIA" + "IOSFODNN7EXAMPLE")
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .filtered(.secret))
     #expect(try harness.store.allItems().isEmpty)
 }
 

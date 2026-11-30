@@ -440,6 +440,12 @@ struct PrivacySettings: View {
                 .font(.callout)
 
                 Label(
+                    "Text that looks like an AWS key, a GitHub token or a private key is never recorded.",
+                    systemImage: "key.fill"
+                )
+                .font(.callout)
+
+                Label(
                     "Nothing leaves your Mac. There is no network code in Stash.",
                     systemImage: "wifi.slash"
                 )
@@ -450,6 +456,7 @@ struct PrivacySettings: View {
 
             Section {
                 Text("""
+                Applies to copies made while that app is frontmost. \
                 Matched on bundle identifier. This is best-effort: macOS does not report \
                 which app wrote to the clipboard, so Stash infers it from the frontmost app. \
                 A copy made during an app switch, or by a background app, may be attributed \

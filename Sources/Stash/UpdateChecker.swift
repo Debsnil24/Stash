@@ -73,7 +73,7 @@ final class UpdateChecker {
     /// The download button opens this URL, and it arrives over the network, so only
     /// an https page on github.com is trusted. Anything else gets the fixed
     /// releases page.
-    private static func releasePageURL(_ candidate: String) -> URL {
+    static func releasePageURL(_ candidate: String) -> URL {
         guard let url = URL(string: candidate), url.scheme == "https", url.host() == "github.com" else {
             return releasesURL
         }

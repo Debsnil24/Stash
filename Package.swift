@@ -13,5 +13,6 @@ let package = Package(
         .target(name: "StashCore"),
         .executableTarget(name: "Stash", dependencies: ["StashCore"]),
         .testTarget(name: "StashCoreTests", dependencies: ["StashCore"]),
+        .testTarget(name: "StashTests", dependencies: ["Stash"]),
     ]
 )

@@ -114,21 +114,14 @@ struct ShortcutRecorder: NSViewRepresentable {
                 return
             }
 
-            // ⇧ alone is not enough: a global ⇧V would swallow every capital V typed
-            // anywhere. Stays armed after the beep so the user can try again.
-            guard !event.modifierFlags.intersection([.command, .option, .control]).isEmpty else {
+            // Stays armed after the beep so the user can try again.
+            guard let shortcut = HotkeyShortcut(keyCode: event.keyCode, flags: event.modifierFlags) else {
                 NSSound.beep()
                 return
             }
 
-            var carbonModifiers: UInt32 = 0
-            if event.modifierFlags.contains(.command) { carbonModifiers |= UInt32(cmdKey) }
-            if event.modifierFlags.contains(.shift) { carbonModifiers |= UInt32(shiftKey) }
-            if event.modifierFlags.contains(.option) { carbonModifiers |= UInt32(optionKey) }
-            if event.modifierFlags.contains(.control) { carbonModifiers |= UInt32(controlKey) }
-
             setRecording(false)
-            onRecord?(HotkeyShortcut(keyCode: UInt32(event.keyCode), modifiers: carbonModifiers))
+            onRecord?(shortcut)
         }
 
         /// Tabbing or clicking away disarms it, so it never captures a later keystroke

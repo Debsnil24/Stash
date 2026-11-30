@@ -45,10 +45,4 @@ enum LoginItem {
         }
         return isEnabled
     }
-
-    /// Opens the Login Items pane, for the case where the system has the item blocked
-    /// and only the user can unblock it.
-    static func openSystemSettings() {
-        SMAppService.openSystemSettingsLoginItems()
-    }
 }

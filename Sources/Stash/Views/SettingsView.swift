@@ -85,24 +85,41 @@ struct ShortcutRecorder: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
-            isRecording = true
             window?.makeFirstResponder(self)
+            setRecording(true)
+        }
+
+        private func setRecording(_ recording: Bool) {
+            isRecording = recording
             needsDisplay = true
+            // VoiceOver reads the value, which changes while recording.
+            NSAccessibility.post(element: self, notification: .valueChanged)
         }
 
         /// Escape cancels the recording instead of being captured as a shortcut —
         /// otherwise there is no way out of the recorder once it is armed.
         override func keyDown(with event: NSEvent) {
-            guard isRecording else { super.keyDown(with: event); return }
-
-            if Int(event.keyCode) == kVK_Escape {
-                isRecording = false
-                needsDisplay = true
+            guard isRecording else {
+                // Space or Return arms it from the keyboard, the way a button presses.
+                if [kVK_Space, kVK_Return].contains(Int(event.keyCode)) {
+                    setRecording(true)
+                } else {
+                    super.keyDown(with: event)
+                }
                 return
             }
 
-            isRecording = false
-            needsDisplay = true
+            if Int(event.keyCode) == kVK_Escape {
+                setRecording(false)
+                return
+            }
+
+            // ⇧ alone is not enough: a global ⇧V would swallow every capital V typed
+            // anywhere. Stays armed after the beep so the user can try again.
+            guard !event.modifierFlags.intersection([.command, .option, .control]).isEmpty else {
+                NSSound.beep()
+                return
+            }
 
             var carbonModifiers: UInt32 = 0
             if event.modifierFlags.contains(.command) { carbonModifiers |= UInt32(cmdKey) }
@@ -110,9 +127,34 @@ struct ShortcutRecorder: NSViewRepresentable {
             if event.modifierFlags.contains(.option) { carbonModifiers |= UInt32(optionKey) }
             if event.modifierFlags.contains(.control) { carbonModifiers |= UInt32(controlKey) }
 
-            // A bare key with no modifiers would be unusable as a global shortcut.
-            guard carbonModifiers != 0 else { return }
+            setRecording(false)
             onRecord?(HotkeyShortcut(keyCode: UInt32(event.keyCode), modifiers: carbonModifiers))
+        }
+
+        /// Tabbing or clicking away disarms it, so it never captures a later keystroke
+        /// the user meant for something else.
+        override func resignFirstResponder() -> Bool {
+            if isRecording { setRecording(false) }
+            return super.resignFirstResponder()
+        }
+
+        // MARK: Focus ring and accessibility — a custom NSView gets neither for free.
+
+        override var focusRingMaskBounds: NSRect { bounds }
+
+        override func drawFocusRingMask() {
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+        }
+
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .button }
+        override func accessibilityLabel() -> String? { "Shortcut to open Stash" }
+        override func accessibilityValue() -> Any? { isRecording ? "Press a shortcut" : title }
+
+        override func accessibilityPerformPress() -> Bool {
+            window?.makeFirstResponder(self)
+            setRecording(true)
+            return true
         }
     }
 }
@@ -153,6 +195,9 @@ struct GeneralSettings: View {
     /// this re-reads on appear and on a timer while the pane is open — the user is
     /// likely to be granting it in System Settings right now.
     @State private var isTrusted = Paster.isTrusted
+    @State private var isConfirmingClear = false
+    /// Shown in this pane: the panel's status bar is not visible from Settings.
+    @State private var clearError: String?
 
     var body: some View {
         Form {
@@ -254,8 +299,22 @@ struct GeneralSettings: View {
                 Toggle("Clear history when Stash quits", isOn: binding(\.clearHistoryOnQuit))
 
                 Button("Clear history now…", role: .destructive) {
-                    try? model.store.deleteAll()
-                    model.refresh()
+                    isConfirmingClear = true
+                }
+                .confirmationDialog(
+                    "Delete all \(model.totalCount) items?",
+                    isPresented: $isConfirmingClear
+                ) {
+                    Button("Delete All", role: .destructive) { clearHistory() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Pinned items are deleted too. This cannot be undone.")
+                }
+
+                if let clearError {
+                    Label(clearError, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.callout)
                 }
             } header: {
                 Text("History")
@@ -341,6 +400,16 @@ struct GeneralSettings: View {
             get: { model.settingsStore.settings[keyPath: keyPath] },
             set: { newValue in model.updateSettings { $0[keyPath: keyPath] = newValue } }
         )
+    }
+
+    private func clearHistory() {
+        do {
+            try model.store.deleteAll()
+            clearError = nil
+        } catch {
+            clearError = "Could not clear history: \(error.localizedDescription)"
+        }
+        model.refresh()
     }
 }
 
@@ -440,7 +509,13 @@ struct PrivacySettings: View {
                 .font(.callout)
 
                 Label(
-                    "Nothing leaves your Mac. There is no network code in Stash.",
+                    "Text that looks like an AWS key, a GitHub token or a private key is never recorded.",
+                    systemImage: "key.fill"
+                )
+                .font(.callout)
+
+                Label(
+                    "Your clipboard never leaves this Mac. The only network request is the optional update check.",
                     systemImage: "wifi.slash"
                 )
                 .font(.callout)
@@ -450,6 +525,7 @@ struct PrivacySettings: View {
 
             Section {
                 Text("""
+                Applies to copies made while that app is frontmost. \
                 Matched on bundle identifier. This is best-effort: macOS does not report \
                 which app wrote to the clipboard, so Stash infers it from the frontmost app. \
                 A copy made during an app switch, or by a background app, may be attributed \
@@ -494,7 +570,7 @@ struct PrivacySettings: View {
         var ids = model.settingsStore.settings.excludedBundleIDs
         guard !ids.contains(trimmed) else { newBundleID = ""; return }
         ids.append(trimmed)
-        model.applyExcludedBundleIDs(ids)
+        model.updateSettings { $0.excludedBundleIDs = ids }
         newBundleID = ""
     }
 
@@ -502,7 +578,7 @@ struct PrivacySettings: View {
         guard let selection else { return }
         var ids = model.settingsStore.settings.excludedBundleIDs
         ids.removeAll { $0 == selection }
-        model.applyExcludedBundleIDs(ids)
+        model.updateSettings { $0.excludedBundleIDs = ids }
         self.selection = nil
     }
 }

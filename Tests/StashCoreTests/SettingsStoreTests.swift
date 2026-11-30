@@ -16,7 +16,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let store = SettingsStore(url: dir.appending(path: "settings.json"))
-    #expect(store.currentSettings == AppSettings.default)
+    #expect(store.settings == AppSettings.default)
 }
 
 @MainActor
@@ -144,17 +144,17 @@ import Testing
     let box = Box()
 
     withObservationTracking {
-        _ = store.currentSettings.expiryDays
+        _ = store.settings.expiryDays
     } onChange: {
         box.fired = true
     }
 
     #expect(box.fired == false)
 
-    var updated = store.currentSettings
+    var updated = store.settings
     updated.expiryDays = 7
-    store.currentSettings = updated
+    store.settings = updated
 
     #expect(box.fired == true)
-    #expect(store.currentSettings.expiryDays == 7)
+    #expect(store.settings.expiryDays == 7)
 }

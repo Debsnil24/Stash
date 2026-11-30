@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import ImageIO
 import os
+import UniformTypeIdentifiers
 
 public enum ExtractionResult: Equatable, Sendable {
     case captured(CapturedContent)
@@ -25,18 +27,37 @@ public enum ContentExtractor {
     /// past this size the item is still captured, just without its formatting.
     public static let maxHTMLConversionBytes = 256 * 1024
 
+    /// RTF is parsed on the main actor too, at capture and again for the preview.
+    /// Past this size the item is captured as plain text without its formatting.
+    public static let maxRTFBytes = 2 * 1024 * 1024
+
+    /// Either side, in pixels. Generous for any real screenshot or photo.
+    public static let maxImagePixelDimension = 16_384
+    /// Total pixels, about 400 MB decoded. Stops a tall-and-wide image that passes
+    /// the per-side limit, such as 16384 × 16384.
+    public static let maxImagePixelArea = 100_000_000
+
     private static let log = Logger(subsystem: "com.debsnil.stash", category: "extraction")
 
     @MainActor
     public static func extract(
         from pasteboard: PasteboardReading,
-        maxImageBytes: Int = ContentExtractor.maxImageBytes
+        maxImageBytes: Int = ContentExtractor.maxImageBytes,
+        maxImagePixelArea: Int = ContentExtractor.maxImagePixelArea
     ) -> ExtractionResult {
         // Files first: a Finder copy also puts the filename on as plain text, and the
         // file identity is the more useful of the two.
         let fileURLs = pasteboard.fileURLs()
         if !fileURLs.isEmpty {
-            return .captured(.file(paths: fileURLs.map(\.path)))
+            let paths = fileURLs.map(\.path)
+            // Paths are stored one per line, so a name containing a line break would
+            // replay as several files of the attacker's choosing. Not falling through
+            // to text: that would record the same path as a string instead.
+            guard !paths.contains(where: { $0.contains(where: \.isNewline) }) else {
+                log.notice("Skipping a file copy whose path contains a line break")
+                return .empty
+            }
+            return .captured(.file(paths: paths))
         }
 
         // A real NSColor on the pasteboard (color pickers, design tools).
@@ -52,12 +73,8 @@ public enum ContentExtractor {
 
         // Image — reached only when the pasteboard carries no plain text. HTML-only
         // image copies (which carry alt text, not real text) land here too.
-        if let png = pngData(from: pasteboard) {
-            guard png.count <= maxImageBytes else {
-                log.notice("Skipping image of \(png.count) bytes: exceeds per-item limit of \(maxImageBytes)")
-                return .imageTooLarge(byteCount: png.count)
-            }
-            return .captured(.image(png: png))
+        if let image = extractImage(from: pasteboard, maxImageBytes: maxImageBytes, maxPixelArea: maxImagePixelArea) {
+            return image
         }
 
         // Last resort: a pasteboard with formatted text but no plain-text flavour.
@@ -166,6 +183,10 @@ public enum ContentExtractor {
     /// main actor (see `maxHTMLConversionBytes`).
     @MainActor
     private static func formattedText(from pasteboard: PasteboardReading) -> (plain: String, rtf: Data)? {
+        if let rtf = pasteboard.data(forType: .rtf), rtf.count > maxRTFBytes {
+            log.notice("Skipping RTF of \(rtf.count) bytes: over the formatting limit")
+            return nil
+        }
         if let rtf = pasteboard.data(forType: .rtf),
            let attributed = NSAttributedString(rtf: rtf, documentAttributes: nil),
            !attributed.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -197,41 +218,83 @@ public enum ContentExtractor {
 
     // MARK: - Images
 
-    /// PNG is taken as-is. TIFF (what screenshots and most apps put on the pasteboard)
-    /// is re-encoded once, so the store only ever holds PNGs.
+    /// Image flavours, in preference order. All are read through ImageIO.
+    private static let imageTypes: [NSPasteboard.PasteboardType] = [
+        .png, .tiff, .init("public.jpeg"), .init("public.heic"),
+    ]
+
+    /// An image flavour, validated from its headers before any pixel is decoded: a
+    /// few KB of image data can declare a bitmap that takes gigabytes to decode.
+    /// Every frame is checked — an `NSImage` with 1x and 2x representations
+    /// serialises to a multi-frame TIFF — and their total area is capped. Data whose
+    /// size cannot be read is never handed to a decoder. `nil` means the pasteboard
+    /// carries no image at all.
     ///
-    /// macOS 26 screenshots produce TIFF data that `NSBitmapImageRep(data:)` alone
-    /// cannot decode. `NSImage(pasteboard:)` uses `CGImageSource` internally which
-    /// handles these TIFF variants that `NSBitmapImageRep` rejects.
+    /// PNG is kept as-is. Anything else (TIFF is what screenshots and most apps put
+    /// on the pasteboard) has its first frame decoded by the same validated
+    /// `CGImageSource` and re-encoded once, so the store only ever holds PNGs.
     @MainActor
-    private static func pngData(from pasteboard: PasteboardReading) -> Data? {
-        if let png = pasteboard.data(forType: .png) {
-            return png
-        }
+    private static func extractImage(
+        from pasteboard: PasteboardReading,
+        maxImageBytes: Int,
+        maxPixelArea: Int
+    ) -> ExtractionResult? {
+        var sawImage = false
+        for type in imageTypes {
+            guard let data = pasteboard.data(forType: type) else { continue }
+            sawImage = true
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let sizes = frameSizes(of: source)
+            else { continue }   // unreadable: try the next flavour, never decode it
 
-        if let nsImage = pasteboard.image(), nsImage.isValid,
-           let tiffData = nsImage.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiffData),
-           let pngData = rep.representation(using: .png, properties: [:])
-        {
-            return pngData
-        }
-
-        if let tiff = pasteboard.data(forType: .tiff) {
-            if let rep = NSBitmapImageRep(data: tiff),
-               let pngData = rep.representation(using: .png, properties: [:])
-            {
-                return pngData
+            let area = sizes.reduce(0) { $0 + $1.width * $1.height }
+            guard sizes.allSatisfy({ max($0.width, $0.height) <= maxImagePixelDimension }),
+                  area <= maxPixelArea
+            else {
+                log.notice("Skipping image of \(sizes.count) frame(s), \(area) pixels: over the size limit")
+                return .imageTooLarge(byteCount: data.count)
             }
-            if let nsImage = NSImage(data: tiff),
-               let tiffData = nsImage.tiffRepresentation,
-               let rep = NSBitmapImageRep(data: tiffData),
-               let pngData = rep.representation(using: .png, properties: [:])
-            {
-                return pngData
-            }
+            return encodedImage(from: source, original: data, maxImageBytes: maxImageBytes)
+        }
+        if sawImage { log.notice("Skipping an image whose header could not be read") }
+        return sawImage ? .empty : nil
+    }
+
+    /// Pixel size of every frame, from the headers alone. Nil if any is unreadable.
+    private static func frameSizes(of source: CGImageSource) -> [(width: Int, height: Int)]? {
+        let count = CGImageSourceGetCount(source)
+        guard count > 0 else { return nil }
+        var sizes: [(width: Int, height: Int)] = []
+        for index in 0..<count {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int
+            else { return nil }
+            sizes.append((width, height))
+        }
+        return sizes
+    }
+
+    private static func encodedImage(from source: CGImageSource, original data: Data, maxImageBytes: Int) -> ExtractionResult {
+        let png: Data
+        if CGImageSourceGetType(source) == UTType.png.identifier as CFString {
+            png = data
+        } else {
+            let output = NSMutableData()
+            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let destination = CGImageDestinationCreateWithData(
+                      output, UTType.png.identifier as CFString, 1, nil
+                  )
+            else { return .empty }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { return .empty }
+            png = output as Data
         }
 
-        return nil
+        guard png.count <= maxImageBytes else {
+            log.notice("Skipping image of \(png.count) bytes: exceeds per-item limit of \(maxImageBytes)")
+            return .imageTooLarge(byteCount: png.count)
+        }
+        return .captured(.image(png: png))
     }
 }

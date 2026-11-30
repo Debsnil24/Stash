@@ -29,7 +29,7 @@ private struct Harness {
 }
 
 @MainActor
-@Test func firstTickRecordsWhateverIsAlreadyOnThePasteboard() throws {
+@Test func firstTickWithoutStartRecordsWhateverIsOnThePasteboard() throws {
     let harness = try Harness()
     defer { harness.cleanUp() }
 
@@ -126,6 +126,73 @@ private struct Harness {
     #expect(monitor.tick(now: Date(timeIntervalSince1970: 1))
             == .skippedOversizedImage(byteCount: Fixtures.onePixelPNG.count))
     #expect(try harness.store.allItems().isEmpty)
+}
+
+@MainActor
+@Test func startIgnoresWhatWasAlreadyOnThePasteboard() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    harness.pasteboard.setText("copied before Stash launched")
+    harness.monitor.start()
+    defer { harness.monitor.stop() }
+
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .noChange)
+    #expect(try harness.store.allItems().isEmpty)
+
+    harness.pasteboard.setText("copied after")
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 2))
+            == .recorded(hash: CapturedContent.text("copied after").contentHash))
+}
+
+@MainActor
+@Test func textThatLooksLikeACredentialIsNotRecorded() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    harness.pasteboard.setText("export AWS_ACCESS_KEY_ID=AKIA" + "IOSFODNN7EXAMPLE")
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .filtered(.secret))
+    #expect(try harness.store.allItems().isEmpty)
+}
+
+@MainActor
+@Test func aCredentialInsideALinkIsNotRecorded() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    harness.pasteboard.setText("https://example.com/hook?token=gh" + "p_" + String(repeating: "a1B2", count: 9))
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .filtered(.secret))
+    #expect(try harness.store.allItems().isEmpty)
+}
+
+@MainActor
+@Test func aCredentialInFormattedOnlyTextIsNotRecorded() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    let attributed = NSAttributedString(string: "key: AKIA" + "IOSFODNN7EXAMPLE")
+    let rtf = try #require(attributed.rtf(from: NSRange(location: 0, length: attributed.length),
+                                          documentAttributes: [:]))
+    harness.pasteboard.set([.rtf: rtf])
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .filtered(.secret))
+    #expect(try harness.store.allItems().isEmpty)
+}
+
+@MainActor
+@Test func aStoreFailureIsReportedAsFailedNotEmpty() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    // A plain file where the images folder should be makes the PNG write throw.
+    let images = harness.directory.appending(path: "images")
+    try FileManager.default.removeItem(at: images)
+    try Data().write(to: images)
+    var reported = false
+    harness.monitor.onError = { _ in reported = true }
+
+    harness.pasteboard.set([.png: Fixtures.onePixelPNG])
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .failed)
+    #expect(reported)
 }
 
 @MainActor

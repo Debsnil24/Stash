@@ -30,10 +30,12 @@ final class AppModel {
         self.store = store
         self.monitor = monitor
         self.settingsStore = settingsStore
-        monitor.filter = PrivacyFilter(excludedBundleIDs: Set(settingsStore.settings.excludedBundleIDs))
-        store.itemCapOverride = settingsStore.settings.effectiveHistoryLimit
-        store.expiryOverride = Self.expiryInterval(for: settingsStore.settings)
-        refresh()
+        applyLiveSettings()
+        // A status message is cleared once the panel that showed it closes, so it
+        // never greets the next opening stale. Cleared on close rather than on open:
+        // the launch-recovery notice and background save errors are set while the
+        // panel is hidden and must survive until it has been seen once.
+        panel.onHide = { [weak self] in self?.statusMessage = nil }
     }
 
     static func live() throws -> AppModel {
@@ -100,12 +102,6 @@ final class AppModel {
         }
     }
 
-    /// `nil` when expiry is off, so `Store.enforceExpiry` skips straight past it.
-    private static func expiryInterval(for settings: AppSettings) -> TimeInterval? {
-        guard settings.expiryEnabled else { return nil }
-        return TimeInterval(settings.effectiveExpiryDays) * 24 * 60 * 60
-    }
-
     func refresh() {
         do {
             let all = try store.allItems()
@@ -164,13 +160,6 @@ final class AppModel {
         }
     }
 
-    func applyExcludedBundleIDs(_ ids: [String]) {
-        var settings = settingsStore.settings
-        settings.excludedBundleIDs = ids
-        settingsStore.settings = settings
-        monitor.filter = PrivacyFilter(excludedBundleIDs: Set(ids))
-    }
-
     // MARK: - Settings
 
     /// Every settings write goes through here so the change is persisted *and* pushed
@@ -197,58 +186,27 @@ final class AppModel {
     /// Non-nil when a confirmation dialog is waiting for the user's decision.
     var pendingExpiryChange: PendingExpiryChange?
 
-    /// The effective expiry threshold in seconds, or nil when expiry is off.
-    private static func expiryThreshold(for settings: AppSettings) -> TimeInterval? {
-        guard settings.expiryEnabled else { return nil }
-        return TimeInterval(settings.effectiveExpiryDays) * 24 * 60 * 60
-    }
-
-    /// Checks whether an expiry setting change would delete items, and if so, sets
-    /// `pendingExpiryChange` so the UI can show a confirmation dialog. Returns true
-    /// if the caller should wait for the dialog (i.e. the change has NOT been applied
-    /// yet), false if the change was applied immediately (no items would be deleted).
-    ///
-    /// The warning appears only when the effective threshold is getting shorter or
-    /// being turned on for the first time — lengthening or turning off never deletes
-    /// anything, so no dialog is shown.
-    @discardableResult
-    func requestExpiryChange(enabled: Bool, days: Int) -> Bool {
+    /// Applies an expiry change, or parks it in `pendingExpiryChange` for the
+    /// confirmation dialog when it would delete items (see `AppSettings.expiryChange`).
+    func requestExpiryChange(enabled: Bool, days: Int) {
         let current = settingsStore.settings
-        let currentThreshold = Self.expiryThreshold(for: current)
-        let clampedDays = min(max(days, AppSettings.expiryDaysRange.lowerBound),
-                              AppSettings.expiryDaysRange.upperBound)
-        let newThreshold = enabled ? TimeInterval(clampedDays) * 24 * 60 * 60 : nil
+        var proposed = current
+        proposed.expiryEnabled = enabled
+        proposed.expiryDays = days
+        let clampedDays = proposed.effectiveExpiryDays
 
-        // Only a shorter (or newly-enabled) threshold can delete items.
-        guard let newThreshold else {
-            // Turning expiry off — no deletion possible.
-            updateSettings { $0.expiryEnabled = false }
-            return false
+        let change = current.expiryChange(to: proposed) { interval in
+            (try? store.countExpirable(threshold: interval, now: Date())) ?? 0
         }
-
-        let wouldShorten: Bool
-        if let currentThreshold {
-            wouldShorten = newThreshold < currentThreshold
-        } else {
-            // Expiry was off; turning it on with any history.
-            wouldShorten = true
-        }
-
-        if wouldShorten {
-            let count = (try? store.countExpirable(threshold: newThreshold, now: Date())) ?? 0
-            if count > 0 {
-                pendingExpiryChange = PendingExpiryChange(enabled: enabled, days: clampedDays,
-                                                          deleteCount: count)
-                return true
+        switch change {
+        case .apply:
+            updateSettings {
+                $0.expiryEnabled = enabled
+                $0.expiryDays = clampedDays
             }
+        case .confirm(let count):
+            pendingExpiryChange = PendingExpiryChange(enabled: enabled, days: clampedDays, deleteCount: count)
         }
-
-        // No items at risk — apply immediately.
-        updateSettings {
-            $0.expiryEnabled = enabled
-            $0.expiryDays = clampedDays
-        }
-        return false
     }
 
     /// Called from the confirmation dialog's "Confirm" button.
@@ -270,15 +228,16 @@ final class AppModel {
     private func applyLiveSettings() {
         let settings = settingsStore.settings
         monitor.filter = PrivacyFilter(excludedBundleIDs: Set(settings.excludedBundleIDs))
-        store.itemCapOverride = settings.effectiveHistoryLimit
-        store.expiryOverride = Self.expiryInterval(for: settings)
+        store.itemCap = settings.effectiveHistoryLimit
+        store.expiryInterval = settings.expiryInterval
         do {
             try store.enforceItemCap()
             try store.enforceExpiry(now: Date())
-            refresh()
         } catch {
             statusMessage = "Could not apply the history limit: \(error.localizedDescription)"
         }
+        // Outside the `do`, so the list still loads at launch if enforcement fails.
+        refresh()
     }
 
     /// Read straight from `SMAppService` rather than from `AppSettings` — the user can
@@ -358,10 +317,10 @@ final class AppModel {
     }
 
     func updateShortcut(_ shortcut: HotkeyShortcut) {
-        var settings = settingsStore.settings
-        settings.hotkeyKeyCode = shortcut.keyCode
-        settings.hotkeyModifiers = shortcut.modifiers
-        settingsStore.settings = settings
+        updateSettings {
+            $0.hotkeyKeyCode = shortcut.keyCode
+            $0.hotkeyModifiers = shortcut.modifiers
+        }
         registerHotkey()
     }
 
@@ -371,6 +330,7 @@ final class AppModel {
         } else {
             searchText = ""
             kindFilter = nil
+            resetSelection()
             refresh()
             panel.show()
         }
@@ -383,8 +343,11 @@ final class AppModel {
     var accessibilityExplainer: String?
 
     func paste(_ item: ClipboardItem) {
-        pasteCoordinator.pasteAsPlainText = settingsStore.settings.pasteAsPlainText
-        let outcome = pasteCoordinator.paste(item, imageStore: store.imageStore)
+        let outcome = pasteCoordinator.paste(
+            item,
+            imageStore: store.imageStore,
+            asPlainText: settingsStore.settings.pasteAsPlainText
+        )
         refresh()
 
         reportAccessibility(outcome)
@@ -399,7 +362,8 @@ final class AppModel {
             return
         }
 
-        statusMessage = "Accessibility is off, so the item was only copied — press ⌘V to paste it."
+        // The HUD, not `statusMessage`: the panel is already closed by now.
+        PasteHUD.show("Accessibility is off, so the item was only copied — press ⌘V to paste it.")
 
         Paster.promptForTrust()
         guard !settingsStore.settings.hasShownAccessibilityExplainer else { return }
@@ -410,9 +374,7 @@ final class AppModel {
         To have Stash paste for you automatically, grant Accessibility permission in \
         System Settings › Privacy & Security › Accessibility.
         """
-        var settings = settingsStore.settings
-        settings.hasShownAccessibilityExplainer = true
-        settingsStore.settings = settings
+        updateSettings { $0.hasShownAccessibilityExplainer = true }
     }
 
     /// The cursor: the row the keyboard acts on and the preview follows. Also the
@@ -445,6 +407,15 @@ final class AppModel {
         selectedIDs.isEmpty
             ? item.persistentModelID == selectedItem?.persistentModelID
             : selectedIDs.contains(item.persistentModelID)
+    }
+
+    /// Back to the top row, nothing else selected. For a new list (search, filter,
+    /// reopening), where the old row index points at some unrelated item. Not done
+    /// in `refresh()`, which also runs after pin, delete and paste and must keep the
+    /// cursor where it was.
+    func resetSelection() {
+        selectedIndex = 0
+        selectedIDs = []
     }
 
     /// Plain click: this row alone becomes the selection and the anchor.
@@ -510,7 +481,6 @@ final class AppModel {
             return
         }
 
-        pasteCoordinator.pasteAsPlainText = settingsStore.settings.pasteAsPlainText
         let result = pasteCoordinator.paste(items, imageStore: store.imageStore)
         selectedIDs = []
         refresh()
@@ -521,12 +491,14 @@ final class AppModel {
                 ? "An image cannot be combined with anything — paste it on its own."
                 : "Images cannot be combined into one paste — select them one at a time."
         case .pasted(let outcome, let skippedImages):
-            reportAccessibility(outcome)
             if skippedImages > 0 {
-                statusMessage = skippedImages == 1
+                PasteHUD.show(skippedImages == 1
                     ? "Pasted as one block. One image was left out — images cannot be joined with text."
-                    : "Pasted as one block. \(skippedImages) images were left out — images cannot be joined with text."
+                    : "Pasted as one block. \(skippedImages) images were left out — images cannot be joined with text.")
             }
+            // After the skipped-images note, so "press ⌘V" wins when both apply: it
+            // is the one the user has to act on.
+            reportAccessibility(outcome)
         }
     }
 
@@ -536,13 +508,22 @@ final class AppModel {
         paste(items[index])
     }
 
-    /// ⌘⌫ deletes everything selected, not just the cursor row.
+    /// ⌘⌫ deletes everything selected, not just the cursor row. A multi-delete
+    /// skips pinned rows: there is no undo, and a pin is an explicit "keep this".
+    /// Deleting a single pinned row, which the user pointed at directly, still works.
     func deleteSelected() {
-        let doomed = selectedItems
-        guard !doomed.isEmpty else { return }
+        let selection = selectedItems
+        guard selection.count > 1 else {
+            selection.first.map(delete)
+            return
+        }
+        let doomed = selection.filter { !$0.isPinned }
         selectedIDs = []
-        for item in doomed {
-            delete(item)
+        doomed.forEach(delete)
+
+        let kept = selection.count - doomed.count
+        if kept > 0 {
+            statusMessage = "\(doomed.count) deleted, \(kept) pinned kept. Unpin an item to delete it."
         }
     }
 }

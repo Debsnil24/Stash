@@ -35,13 +35,19 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         // Returns the event so normal dispatch continues and the context menu still
         // opens — the selection is simply already correct by the time it is built.
-        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { event in
-            MainActor.assumeIsolated { onRightClick() }
+        // Local monitors see events for every window in the app, Settings included,
+        // so both handlers act only on events addressed to the panel. Without this,
+        // Return, arrows and ⌘⌫ in the Settings window drove the hidden panel.
+        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, event.window === self.panel else { return }
+                onRightClick()
+            }
             return event
         }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard self != nil else { return event }
+            guard let self, MainActor.assumeIsolated({ event.window === self.panel }) else { return event }
 
             // ⌘, matches the standard Settings shortcut. The panel is non-activating,
             // so the app menu's own ⌘, never reaches it.
@@ -144,14 +150,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.contentView = hosting
     }
 
-    func toggle() {
-        if panel.isVisible {
-            hide(restoringFocus: true)
-        } else {
-            show()
-        }
-    }
-
     func show() {
         // Record who had focus BEFORE the panel appears — this is what paste restores to.
         previousApplication = NSWorkspace.shared.frontmostApplication
@@ -159,7 +157,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.makeKeyAndOrderFront(nil)
     }
 
+    /// Called when a visible panel closes, by any route.
+    var onHide: (@MainActor () -> Void)?
+
     func hide(restoringFocus: Bool) {
+        if panel.isVisible { onHide?() }
         panel.orderOut(nil)
         if restoringFocus {
             previousApplication?.activate()
@@ -181,14 +183,5 @@ final class PanelController: NSObject, NSWindowDelegate {
             x: visible.midX - size.width / 2,
             y: visible.midY - size.height / 2 + visible.height * 0.1
         ))
-    }
-}
-
-extension NSWindow {
-    /// SwiftUI names the `Settings` scene's window with a stable identifier. Matching
-    /// on it is how the panel finds an already-created settings window to raise.
-    var isSettingsWindow: Bool {
-        guard let identifier = identifier?.rawValue else { return false }
-        return identifier.contains("Settings") || identifier.contains("Preferences")
     }
 }

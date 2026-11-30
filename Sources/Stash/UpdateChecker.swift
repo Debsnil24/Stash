@@ -26,14 +26,10 @@ final class UpdateChecker {
 
     private(set) var state: State = .idle
 
-    /// The version this build reports. `nil` outside an app bundle, which is why the
-    /// check is disabled for `swift run` builds rather than comparing against nothing.
-    static var currentVersion: String? {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-    }
-
     func check() async {
-        guard let current = Self.currentVersion else {
+        // `nil` outside an app bundle, which is why the check is disabled for
+        // `swift run` builds rather than comparing against nothing.
+        guard let current = AppVersion.marketing else {
             state = .failed("Update checking needs a built Stash.app.")
             return
         }
@@ -63,7 +59,7 @@ final class UpdateChecker {
             if Self.isNewer(latest, than: current) {
                 state = .available(
                     version: latest,
-                    url: URL(string: release.htmlURL) ?? Self.releasesURL
+                    url: Self.releasePageURL(release.htmlURL)
                 )
             } else {
                 state = .upToDate
@@ -74,20 +70,21 @@ final class UpdateChecker {
         }
     }
 
-    /// Numeric component-wise comparison, so 1.10.0 correctly beats 1.9.0 — which a
-    /// string comparison would get backwards.
+    /// The download button opens this URL, and it arrives over the network, so only
+    /// an https page on github.com is trusted. Anything else gets the fixed
+    /// releases page.
+    private static func releasePageURL(_ candidate: String) -> URL {
+        guard let url = URL(string: candidate), url.scheme == "https", url.host() == "github.com" else {
+            return releasesURL
+        }
+        return url
+    }
+
+    /// Numeric comparison, so 1.10.0 correctly beats 1.9.0 — which a plain string
+    /// comparison would get backwards. Release tags are always three-part, so the
+    /// "1.2" vs "1.2.0" edge of `.numeric` never arises.
     static func isNewer(_ candidate: String, than current: String) -> Bool {
-        func components(_ value: String) -> [Int] {
-            value.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
-        }
-        let a = components(candidate)
-        let b = components(current)
-        for index in 0..<max(a.count, b.count) {
-            let left = index < a.count ? a[index] : 0
-            let right = index < b.count ? b[index] : 0
-            if left != right { return left > right }
-        }
-        return false
+        candidate.compare(current, options: .numeric) == .orderedDescending
     }
 
     private struct Release: Decodable {

@@ -22,25 +22,17 @@ final class PasteCoordinator {
         self.panel = panel
     }
 
-    /// When true, formatted items are written as plain text only. The RTF stays in
-    /// history — this changes what goes out, not what is kept.
-    var pasteAsPlainText = false
-
     enum MultiPasteResult: Equatable {
         case pasted(PasteOutcome, skippedImages: Int)
         /// Every selected item was an image, so there was nothing to combine.
         case nothingToCombine(imageCount: Int)
     }
 
-    /// Pastes a selection as a single block — one paste, one undo step in the target
-    /// app, which is the point of doing this rather than firing several pastes.
+    /// Pastes a selection of two or more items as a single block — one paste, one
+    /// undo step in the target app, which is the point of doing this rather than
+    /// firing several pastes. A single item goes through `paste(_:imageStore:asPlainText:)`.
     @discardableResult
     func paste(_ items: [ClipboardItem], imageStore: ImageStore) -> MultiPasteResult {
-        guard items.count > 1 else {
-            guard let item = items.first else { return .nothingToCombine(imageCount: 0) }
-            return .pasted(paste(item, imageStore: imageStore), skippedImages: 0)
-        }
-
         let plan = PasteComposer.plan(for: items)
 
         switch plan.payload {
@@ -49,14 +41,7 @@ final class PasteCoordinator {
 
         case .files(let paths):
             pasteboard.clearContents()
-            // `writeObjects` declares the types itself, so the legacy
-            // `declareTypes`/`setString` pair must not be mixed in here.
-            pasteboard.writeObjects(paths.map { path -> NSPasteboardItem in
-                let pbItem = NSPasteboardItem()
-                pbItem.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
-                pbItem.setString(path, forType: .string)
-                return pbItem
-            })
+            writeFiles(paths)
 
         case .text(let text):
             pasteboard.clearContents()
@@ -67,9 +52,11 @@ final class PasteCoordinator {
         return .pasted(deliver(), skippedImages: plan.skippedImageCount)
     }
 
+    /// `asPlainText` drops the RTF from what is written out. The RTF stays in
+    /// history — this changes what goes out, not what is kept.
     @discardableResult
-    func paste(_ item: ClipboardItem, imageStore: ImageStore) -> PasteOutcome {
-        write(item, imageStore: imageStore)
+    func paste(_ item: ClipboardItem, imageStore: ImageStore, asPlainText: Bool) -> PasteOutcome {
+        write(item, imageStore: imageStore, asPlainText: asPlainText)
         return deliver()
     }
 
@@ -83,7 +70,16 @@ final class PasteCoordinator {
         guard Paster.isTrusted else { return .copiedOnly }
 
         // Give the previous app a moment to become frontmost before the keystroke lands.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+        // The keystroke goes to whatever is frontmost then, so it is only sent if that
+        // is still the app the user opened the panel from — never to an app that
+        // grabbed focus in between.
+        let target = panel.previousApplication?.processIdentifier
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let target, NSWorkspace.shared.frontmostApplication?.processIdentifier == target else {
+                PasteHUD.show("Copied. The app you were in didn’t come back to the front, so press ⌘V to paste.")
+                return
+            }
             Paster.synthesizeCommandV()
         }
         return .pasted
@@ -92,11 +88,11 @@ final class PasteCoordinator {
     /// Every branch declares its types before writing. `NSPasteboard` rejects a
     /// `setString`/`setData` for a type that was not declared after `clearContents()`,
     /// which previously made plain-text and image pastes fail silently.
-    private func write(_ item: ClipboardItem, imageStore: ImageStore) {
+    private func write(_ item: ClipboardItem, imageStore: ImageStore, asPlainText: Bool) {
         pasteboard.clearContents()
         switch item.kind {
         case .text, .link:
-            let rtfData = pasteAsPlainText ? nil : item.rtfData
+            let rtfData = asPlainText ? nil : item.rtfData
             var types: [NSPasteboard.PasteboardType] = []
             if rtfData != nil { types.append(.rtf) }
             if item.kind == .link { types.append(.URL) }
@@ -123,16 +119,7 @@ final class PasteCoordinator {
             }
 
         case .file:
-            // One pasteboard item per file, which is what Finder and open panels
-            // expect for a multi-file paste. `writeObjects` declares the types, so
-            // the legacy `declareTypes`/`setString` pair must not be mixed in here.
-            let items = item.filePaths.map { path -> NSPasteboardItem in
-                let pbItem = NSPasteboardItem()
-                pbItem.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
-                pbItem.setString(path, forType: .string)
-                return pbItem
-            }
-            pasteboard.writeObjects(items)
+            writeFiles(item.filePaths)
 
         case .color:
             let hex = item.text ?? ""
@@ -145,5 +132,17 @@ final class PasteCoordinator {
             }
             pasteboard.writeObjects([pbItem])
         }
+    }
+
+    /// One pasteboard item per file, which is what Finder and open panels expect for
+    /// a multi-file paste. `writeObjects` declares the types, so the legacy
+    /// `declareTypes`/`setString` pair must not be mixed in here.
+    private func writeFiles(_ paths: [String]) {
+        pasteboard.writeObjects(paths.map { path -> NSPasteboardItem in
+            let pbItem = NSPasteboardItem()
+            pbItem.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
+            pbItem.setString(path, forType: .string)
+            return pbItem
+        })
     }
 }

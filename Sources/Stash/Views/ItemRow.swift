@@ -6,8 +6,6 @@ struct ItemRow: View {
     let item: ClipboardItem
     let isSelected: Bool
     let imageStore: ImageStore
-    /// Drives the relative timestamp so "2 minutes ago" ages without a refresh.
-    let now: Date
     let onTogglePin: () -> Void
     /// Lifted out of the row so the panel can tell which row a right-click landed on.
     var onHoverChanged: (Bool) -> Void = { _ in }
@@ -22,7 +20,8 @@ struct ItemRow: View {
                 Text(preview)
                     .lineLimit(2)
                     .font(.system(size: 13))
-                    .foregroundStyle(.primary)
+                    // White on the accent fill; `.primary` is near-black in light mode.
+                    .foregroundStyle(isSelected ? Color.white : Color.primary)
 
                 metadata
             }
@@ -35,9 +34,12 @@ struct ItemRow: View {
                     .rotationEffect(.degrees(item.isPinned ? 0 : 45))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(item.isPinned ? Color.accentColor : Color.secondary)
+            .foregroundStyle(isSelected ? Color.white : item.isPinned ? Color.accentColor : Color.secondary)
             .opacity(item.isPinned || isHovering ? 1 : 0)
-            .help(item.isPinned ? "Unpin" : "Pin (exempt from the 500-item cap)")
+            // Invisible is not enough: a hidden pin still caught clicks meant for the row.
+            .allowsHitTesting(item.isPinned || isHovering)
+            .help(item.isPinned ? "Unpin" : "Pin (exempt from the history limit)")
+            .accessibilityLabel(item.isPinned ? "Unpin" : "Pin")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -72,7 +74,11 @@ struct ItemRow: View {
                 Text(appName)
             }
             Text("·")
-            Text(item.lastCopiedAt, format: .relative(presentation: .numeric))
+            // The timeline wraps only this text, so a tick redraws the timestamp
+            // rather than the whole panel and its preview.
+            TimelineView(.periodic(from: .now, by: 30)) { _ in
+                Text(item.lastCopiedAt, format: .relative(presentation: .numeric))
+            }
             if let detail = kindDetail {
                 Text("·")
                 Text(detail)
@@ -85,9 +91,6 @@ struct ItemRow: View {
         .font(.system(size: 10))
         .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
         .lineLimit(1)
-        // The whole strip is redrawn when `now` advances, which is what makes the
-        // relative timestamp tick instead of freezing at its first rendered value.
-        .id(now)
     }
 
     /// The one extra fact worth a row: image dimensions, file count, link host.

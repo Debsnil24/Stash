@@ -205,6 +205,15 @@ import Testing
         == .captured(.file(paths: ["/tmp/one.txt", "/tmp/two.txt"])))
 }
 
+@MainActor
+@Test func aFilePathContainingALineBreakIsNotCaptured() {
+    // Stored newline-joined, this would replay as `/tmp/a` and `/etc/passwd`.
+    let pasteboard = FakePasteboard()
+    pasteboard.setFiles(["/tmp/a\n/etc/passwd"])
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .empty)
+}
+
 // MARK: - Empty and oversized
 
 @MainActor
@@ -227,6 +236,77 @@ import Testing
 
     let result = ContentExtractor.extract(from: pasteboard, maxImageBytes: 1)
     #expect(result == .imageTooLarge(byteCount: Fixtures.onePixelPNG.count))
+}
+
+@MainActor
+@Test func imageWiderThanTheDimensionLimitIsRejectedBeforeDecoding() {
+    let wide = Fixtures.makePNG(width: ContentExtractor.maxImagePixelDimension + 1, height: 1,
+                                red: 0, green: 0, blue: 0)
+    let pasteboard = FakePasteboard()
+    pasteboard.set([.png: wide])
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .imageTooLarge(byteCount: wide.count))
+}
+
+@MainActor
+@Test func imageOverThePixelAreaLimitIsRejectedEvenWhenEachSideFits() {
+    // A real 100 MP image is too heavy for a unit test, and ImageIO will not report
+    // the size of a forged header that has no pixel data behind it, so the limit is
+    // lowered instead: a 4×4 image is 16 px, over a 15 px allowance.
+    let png = Fixtures.makePNG(width: 4, height: 4, red: 0, green: 1, blue: 0)
+    let pasteboard = FakePasteboard()
+    pasteboard.set([.png: png])
+
+    #expect(ContentExtractor.extract(from: pasteboard, maxImagePixelArea: 15)
+        == .imageTooLarge(byteCount: png.count))
+    #expect(ContentExtractor.extract(from: pasteboard, maxImagePixelArea: 64 * 64)
+        == .captured(.image(png: png)))
+}
+
+@MainActor
+@Test func unreadableImageDataIsRejectedRatherThanStored() {
+    let pasteboard = FakePasteboard()
+    pasteboard.set([.png: Data("not an image".utf8)])
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .empty)
+}
+
+@MainActor
+@Test func everyFrameCountsTowardTheAreaLimit() throws {
+    // An NSImage with 1x and 2x representations serialises to a two-frame TIFF, so
+    // multi-frame images are ordinary; what matters is their combined size.
+    let frame = try #require(NSBitmapImageRep(data: Fixtures.onePixelPNG)?.cgImage)
+    let frameArea = frame.width * frame.height
+    let output = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(output, "public.tiff" as CFString, 2, nil))
+    CGImageDestinationAddImage(destination, frame, nil)
+    CGImageDestinationAddImage(destination, frame, nil)
+    #expect(CGImageDestinationFinalize(destination))
+
+    let pasteboard = FakePasteboard()
+    pasteboard.set([.tiff: output as Data])
+
+    // Each frame fits on its own; the two together do not.
+    #expect(ContentExtractor.extract(from: pasteboard, maxImagePixelArea: frameArea * 2 - 1)
+        == .imageTooLarge(byteCount: output.length))
+    guard case .captured(let content) = ContentExtractor.extract(from: pasteboard),
+          case .image = content.payload
+    else {
+        Issue.record("expected a small two-frame image to be captured")
+        return
+    }
+}
+
+@MainActor
+@Test func oversizedRTFIsCapturedAsPlainTextWithoutFormatting() {
+    let pasteboard = FakePasteboard()
+    let huge = "{\\rtf1 " + String(repeating: "x", count: ContentExtractor.maxRTFBytes) + "}"
+    pasteboard.set([
+        .string: Data("short plain".utf8),
+        .rtf: Data(huge.utf8),
+    ])
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .captured(.text("short plain")))
 }
 
 @MainActor

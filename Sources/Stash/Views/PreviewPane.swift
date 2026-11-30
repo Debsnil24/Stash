@@ -1,5 +1,6 @@
 import AppKit
 import StashCore
+import SwiftData
 import SwiftUI
 
 /// The right-hand detail for the selected row. Answers "is this the thing I want?"
@@ -176,13 +177,12 @@ struct PreviewPane: View {
 
                 // The attributed rendering when the source gave us formatting, so a
                 // styled snippet looks the way it will paste. Plain otherwise.
-                if let rtf = item.rtfData,
-                   let attributed = try? AttributedString(
-                       NSAttributedString(rtf: rtf, documentAttributes: nil) ?? NSAttributedString()
-                   )
-                {
-                    Text(attributed)
+                if let formatted = FormattedPreviewCache.preview(for: item) {
+                    Text(formatted.text)
                         .textSelection(.enabled)
+                    if formatted.isTruncated {
+                        truncationNote(shown: formatted.text.characters.count, of: nil)
+                    }
                 } else {
                     let bounded = TextPreview.bounded(item.text ?? "")
                     Text(bounded.text)
@@ -237,5 +237,24 @@ struct PreviewPane: View {
         .lineLimit(1)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+    }
+}
+
+/// The last parsed formatted preview, keyed by the item it came from. `body` re-runs
+/// on every selection and list change, and re-parsing the RTF each time was the
+/// expensive part. One entry is enough: the pane shows one item at a time.
+@MainActor
+private enum FormattedPreviewCache {
+    typealias Preview = (text: AttributedString, isTruncated: Bool)
+
+    private static var last: (id: PersistentIdentifier, preview: Preview?)?
+
+    static func preview(for item: ClipboardItem) -> Preview? {
+        if let last, last.id == item.persistentModelID { return last.preview }
+        let preview: Preview? = item.rtfData
+            .flatMap { TextPreview.formatted(rtf: $0) }
+            .map { (AttributedString($0.text), $0.isTruncated) }
+        last = (item.persistentModelID, preview)
+        return preview
     }
 }

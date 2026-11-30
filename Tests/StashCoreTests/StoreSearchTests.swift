@@ -20,7 +20,7 @@ private func makeSearchStore() throws -> (Store, URL) {
     let (store, dir) = try makeSearchStore()
     defer { try? FileManager.default.removeItem(at: dir) }
 
-    let items = try store.items(matching: "", kind: nil)
+    let items = Store.filter(try store.allItems(), matching: "", kind: nil)
     #expect(items.count == 3)
     #expect(items[0].kind == .image)
 }
@@ -30,7 +30,7 @@ private func makeSearchStore() throws -> (Store, URL) {
     let (store, dir) = try makeSearchStore()
     defer { try? FileManager.default.removeItem(at: dir) }
 
-    let items = try store.items(matching: "WORLD", kind: nil)
+    let items = Store.filter(try store.allItems(), matching: "WORLD", kind: nil)
     #expect(items.count == 2)
     #expect(items.allSatisfy { $0.kind != .image })
 }
@@ -40,10 +40,10 @@ private func makeSearchStore() throws -> (Store, URL) {
     let (store, dir) = try makeSearchStore()
     defer { try? FileManager.default.removeItem(at: dir) }
 
-    #expect(try store.items(matching: "", kind: .image).count == 1)
+    #expect(Store.filter(try store.allItems(), matching: "", kind: .image).count == 1)
     // Both text rows are `.text` now — one of them simply carries formatting.
-    #expect(try store.items(matching: "", kind: .text).count == 2)
-    #expect(try store.items(matching: "", kind: .link).isEmpty)
+    #expect(Store.filter(try store.allItems(), matching: "", kind: .text).count == 2)
+    #expect(Store.filter(try store.allItems(), matching: "", kind: .link).isEmpty)
 }
 
 @MainActor
@@ -51,8 +51,8 @@ private func makeSearchStore() throws -> (Store, URL) {
     let (store, dir) = try makeSearchStore()
     defer { try? FileManager.default.removeItem(at: dir) }
 
-    #expect(try store.items(matching: "world", kind: .text).count == 2)
-    #expect(try store.items(matching: "nothing", kind: .text).isEmpty)
+    #expect(Store.filter(try store.allItems(), matching: "world", kind: .text).count == 2)
+    #expect(Store.filter(try store.allItems(), matching: "nothing", kind: .text).isEmpty)
 }
 
 @MainActor
@@ -60,10 +60,10 @@ private func makeSearchStore() throws -> (Store, URL) {
     let (store, dir) = try makeSearchStore()
     defer { try? FileManager.default.removeItem(at: dir) }
 
-    let image = try #require(try store.items(matching: "", kind: .image).first)
+    let image = try #require(Store.filter(try store.allItems(), matching: "", kind: .image).first)
     let filename = try #require(image.imageFilename)
     try store.delete(image)
 
-    #expect(try store.items(matching: "", kind: .image).isEmpty)
+    #expect(Store.filter(try store.allItems(), matching: "", kind: .image).isEmpty)
     #expect(try store.imageStore.existingFilenames().contains(filename) == false)
 }

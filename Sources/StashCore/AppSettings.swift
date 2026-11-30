@@ -47,6 +47,33 @@ public struct AppSettings: Codable, Equatable, Sendable {
         min(max(expiryDays, Self.expiryDaysRange.lowerBound), Self.expiryDaysRange.upperBound)
     }
 
+    /// The age past which unpinned items are deleted, or `nil` when expiry is off.
+    public var expiryInterval: TimeInterval? {
+        guard expiryEnabled else { return nil }
+        return TimeInterval(effectiveExpiryDays) * 24 * 60 * 60
+    }
+
+    public enum ExpiryChange: Equatable, Sendable {
+        case apply
+        /// The change would delete this many items at once, so ask first.
+        case confirm(deleteCount: Int)
+    }
+
+    /// Whether moving to `proposed` needs the user's confirmation. Only turning
+    /// expiry on or shortening it can delete anything; turning it off or lengthening
+    /// it never does, so those apply without a dialog.
+    public func expiryChange(
+        to proposed: AppSettings,
+        expirableCount: (TimeInterval) -> Int
+    ) -> ExpiryChange {
+        guard let newInterval = proposed.expiryInterval else { return .apply }
+        if let currentInterval = expiryInterval, newInterval >= currentInterval {
+            return .apply
+        }
+        let count = expirableCount(newInterval)
+        return count > 0 ? .confirm(deleteCount: count) : .apply
+    }
+
     public init() {}
 
     /// Decoded key by key with `decodeIfPresent`, so a settings file written by an
@@ -94,10 +121,9 @@ public final class SettingsStore {
     private let url: URL
     private let log = Logger(subsystem: "com.debsnil.stash", category: "settings")
 
-    /// The current settings in memory. Written to disk every time the `settings`
-    /// property setter is called. Use `reload()` to re-read from disk without
-    /// writing.
-    public var currentSettings: AppSettings
+    /// Backing storage for `settings`. A stored property so `@Observable` tracks it;
+    /// private so every write goes through the setter that persists it.
+    private var currentSettings: AppSettings
 
     public init(url: URL) {
         self.url = url
@@ -118,15 +144,13 @@ public final class SettingsStore {
                     withIntermediateDirectories: true
                 )
                 try encoder.encode(newValue).write(to: url, options: .atomic)
+                // Reapplied on every write: `.atomic` replaces the file, and with it
+                // any permissions set before.
+                try FileManager.default.restrictToOwner(url, isDirectory: false)
             } catch {
                 log.error("Could not save settings: \(error.localizedDescription)")
             }
         }
-    }
-
-    /// Re-read settings from disk, discarding any in-memory changes.
-    public func reload() {
-        currentSettings = Self.read(from: url, log: log)
     }
 
     private static func read(from url: URL, log: Logger) -> AppSettings {

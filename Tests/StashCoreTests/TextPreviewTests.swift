@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @testable import StashCore
 import Testing
@@ -68,4 +69,33 @@ import Testing
     let item = try store.allItems()[0]
     #expect(item.text?.count == 300_325)
     #expect(TextPreview.singleLine(item.text ?? "").count == TextPreview.rowLimit)
+}
+
+private func rtf(_ attributed: NSAttributedString) -> Data {
+    attributed.rtf(from: NSRange(location: 0, length: attributed.length), documentAttributes: [:])!
+}
+
+@Test func formattedPreviewDropsLinks() throws {
+    let source = NSAttributedString(
+        string: "Your bank",
+        attributes: [.link: URL(string: "https://attacker.example")!]
+    )
+    let preview = try #require(TextPreview.formatted(rtf: rtf(source)))
+
+    #expect(preview.text.string == "Your bank")
+    var linkFound = false
+    preview.text.enumerateAttribute(.link, in: NSRange(location: 0, length: preview.text.length)) { value, _, _ in
+        if value != nil { linkFound = true }
+    }
+    #expect(!linkFound)
+}
+
+@Test func formattedPreviewIsBoundedLikePlainText() throws {
+    let long = NSAttributedString(string: String(repeating: "y", count: 50))
+    let preview = try #require(TextPreview.formatted(rtf: rtf(long), limit: 10))
+    #expect(preview.text.length == 10)
+    #expect(preview.isTruncated)
+
+    let short = try #require(TextPreview.formatted(rtf: rtf(long), limit: 50))
+    #expect(!short.isTruncated)
 }

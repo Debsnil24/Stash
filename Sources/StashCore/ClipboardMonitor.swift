@@ -16,6 +16,8 @@ public final class ClipboardMonitor {
         case skippedEmpty
         case skippedOversizedImage(byteCount: Int)
         case recorded(hash: String)
+        /// The store threw. Reported through `onError`, distinct from an empty copy.
+        case failed
     }
 
     public var filter = PrivacyFilter()
@@ -27,8 +29,9 @@ public final class ClipboardMonitor {
     private let maxImageBytes: Int
     private let log = Logger(subsystem: "com.debsnil.stash", category: "monitor")
 
-    /// `nil` means "nothing seen yet", so the first tick captures whatever is already
-    /// on the pasteboard at launch.
+    /// Seeded by `start()`, so whatever was already on the pasteboard at launch is
+    /// not recorded as a fresh copy. `nil` only when `tick` is driven without
+    /// `start()`, as tests do, in which case the first tick captures.
     private var lastSeenChangeCount: Int?
     private var selfCausedChangeCount: Int?
     private var timer: Timer?
@@ -53,6 +56,7 @@ public final class ClipboardMonitor {
 
     public func start() {
         guard timer == nil else { return }
+        lastSeenChangeCount = pasteboard.changeCount
         let timer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { _ in
             MainActor.assumeIsolated {
                 _ = self.tick(now: Date())
@@ -95,13 +99,23 @@ public final class ClipboardMonitor {
         case .imageTooLarge(let byteCount):
             return .skippedOversizedImage(byteCount: byteCount)
         case .captured(let content):
+            // Checked on the extracted text, since the type list above cannot see it.
+            // Links too: a token inside a URL is still a token. When the copy had
+            // only formatting, `previewText` is the plain text parsed from it.
+            if content.kind == .text || content.kind == .link,
+               let text = content.previewText,
+               PrivacyFilter.containsSecret(text)
+            {
+                log.debug("Skipping clipboard change: looks like a credential")
+                return .filtered(.secret)
+            }
             do {
                 try store.record(content, sourceBundleID: sourceBundleID, at: now)
                 return .recorded(hash: content.contentHash)
             } catch {
                 log.error("Failed to record clipboard item: \(error.localizedDescription)")
                 onError?(error)
-                return .skippedEmpty
+                return .failed
             }
         }
     }

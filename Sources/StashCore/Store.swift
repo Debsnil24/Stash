@@ -5,8 +5,13 @@ import SwiftData
 /// `ModelContext` and `ClipboardItem` are not Sendable.
 @MainActor
 public final class Store {
-    public static let itemCap = 500
-    public static let imageBudgetBytes = 500 * 1024 * 1024
+    /// How many unpinned items to keep. The app sets this from Settings.
+    public var itemCap = 500
+    /// Unpinned image bytes to keep. Tests lower it so they need not write 500 MB.
+    public var imageBudgetBytes = 500 * 1024 * 1024
+    /// Age-based eviction. `nil` (the default) means off, so no existing user's
+    /// history is touched unless they opt in from Settings.
+    public var expiryInterval: TimeInterval?
 
     public let imageStore: ImageStore
     private let container: ModelContainer
@@ -112,13 +117,8 @@ public final class Store {
 
     /// Filtering happens in memory. At a 500-item cap this is instantaneous and
     /// keeps the search semantics (case/diacritic-insensitive substring) out of the
-    /// predicate language.
-    public func items(matching query: String, kind: ItemKind?) throws -> [ClipboardItem] {
-        Self.filter(try allItems(), matching: query, kind: kind)
-    }
-
-    /// Split out so a caller that already holds the full list (to compute per-category
-    /// counts, say) can filter it without a second fetch.
+    /// predicate language. Takes the list the caller already holds, so per-category
+    /// counts and the filtered list come from one fetch.
     public static func filter(
         _ items: [ClipboardItem],
         matching query: String,
@@ -142,33 +142,21 @@ public final class Store {
     }
 
     public func delete(_ item: ClipboardItem) throws {
-        if let filename = item.imageFilename {
-            _ = try? imageStore.delete(filename: filename)
-        }
-        context.delete(item)
+        remove(item)
         try context.save()
     }
 
     public func deleteAll() throws {
-        let items = try allItems()
-        for item in items {
-            if let filename = item.imageFilename {
-                _ = try? imageStore.delete(filename: filename)
-            }
-            context.delete(item)
-        }
+        try allItems().forEach(remove)
         try context.save()
     }
 
-    /// Tests set a small budget so they do not have to write 500 MB of PNGs.
-    public var imageBudgetBytesOverride: Int?
-
-    public var effectiveImageBudget: Int {
-        imageBudgetBytesOverride ?? Self.imageBudgetBytes
-    }
-
-    public func totalImageBytes() throws -> Int {
-        try allItems().reduce(0) { $0 + ($1.imageFilename == nil ? 0 : $1.imageByteCount) }
+    /// The image file goes with its row, so neither outlives the other.
+    private func remove(_ item: ClipboardItem) {
+        if let filename = item.imageFilename {
+            _ = try? imageStore.delete(filename: filename)
+        }
+        context.delete(item)
     }
 
     /// A second, independent budget. Evicts oldest image rows (and their files) until
@@ -176,61 +164,33 @@ public final class Store {
     public func enforceImageBudget() throws {
         let images = try itemsByRecency().filter { $0.imageFilename != nil }
         var unpinnedBytes = images.filter { !$0.isPinned }.reduce(0) { $0 + $1.imageByteCount }
-        guard unpinnedBytes > effectiveImageBudget else { return }
+        guard unpinnedBytes > imageBudgetBytes else { return }
 
         for item in images.reversed() where !item.isPinned {   // oldest first
-            guard unpinnedBytes > effectiveImageBudget else { break }
+            guard unpinnedBytes > imageBudgetBytes else { break }
             unpinnedBytes -= item.imageByteCount
-            if let filename = item.imageFilename {
-                _ = try? imageStore.delete(filename: filename)
-            }
-            context.delete(item)
+            remove(item)
         }
         try context.save()
     }
 
-    /// Settings-driven override of `itemCap`. Nil keeps the built-in default.
-    public var itemCapOverride: Int?
-
-    public var effectiveItemCap: Int {
-        itemCapOverride ?? Self.itemCap
-    }
-
-    /// Keep at most `effectiveItemCap` unpinned items, oldest by last-copied evicted
-    /// first. Pinned items do not count toward the cap and are never evicted.
+    /// Keep at most `itemCap` unpinned items, oldest by last-copied evicted first.
+    /// Pinned items do not count toward the cap and are never evicted.
     public func enforceItemCap() throws {
-        let cap = effectiveItemCap
         let unpinned = try itemsByRecency().filter { !$0.isPinned }
-        guard unpinned.count > cap else { return }
-        for item in unpinned.dropFirst(cap) {
-            if let filename = item.imageFilename {
-                _ = try? imageStore.delete(filename: filename)
-            }
-            context.delete(item)
-        }
+        guard unpinned.count > itemCap else { return }
+        unpinned.dropFirst(itemCap).forEach(remove)
         try context.save()
     }
 
-    /// Settings-driven age-based eviction. `nil` (the default) means the feature is
-    /// off — `record(_:sourceBundleID:at:)` and the launch-time sweep both skip
-    /// straight past `enforceExpiry` when this is nil, so no existing user's history
-    /// is touched unless they explicitly opt in from Settings.
-    public var expiryOverride: TimeInterval?
-
-    /// Deletes every unpinned item whose `lastCopiedAt` is older than `now` minus the
-    /// configured duration. Pinned items are exempt, same as the item cap and the
-    /// image budget. A no-op when `expiryOverride` is nil (expiry disabled).
+    /// Deletes every unpinned item whose `lastCopiedAt` is older than `now` minus
+    /// `expiryInterval`. Pinned items are exempt, same as the item cap and the image
+    /// budget. A no-op when expiry is off.
     public func enforceExpiry(now: Date) throws {
-        guard let expiry = expiryOverride else { return }
-        let cutoff = now.addingTimeInterval(-expiry)
-        let stale = try itemsByRecency().filter { !$0.isPinned && $0.lastCopiedAt < cutoff }
+        guard let expiryInterval else { return }
+        let stale = try expirable(before: now.addingTimeInterval(-expiryInterval))
         guard !stale.isEmpty else { return }
-        for item in stale {
-            if let filename = item.imageFilename {
-                _ = try? imageStore.delete(filename: filename)
-            }
-            context.delete(item)
-        }
+        stale.forEach(remove)
         try context.save()
     }
 
@@ -238,7 +198,10 @@ public final class Store {
     /// without actually deleting them. Used by the pre-change warning dialog so the
     /// user sees an accurate number before committing a shorter expiry duration.
     public func countExpirable(threshold: TimeInterval, now: Date) throws -> Int {
-        let cutoff = now.addingTimeInterval(-threshold)
-        return try itemsByRecency().filter { !$0.isPinned && $0.lastCopiedAt < cutoff }.count
+        try expirable(before: now.addingTimeInterval(-threshold)).count
+    }
+
+    private func expirable(before cutoff: Date) throws -> [ClipboardItem] {
+        try itemsByRecency().filter { !$0.isPinned && $0.lastCopiedAt < cutoff }
     }
 }

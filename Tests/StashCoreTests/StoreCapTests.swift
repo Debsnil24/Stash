@@ -6,7 +6,11 @@ import Testing
 private func makeCapStore() throws -> (Store, URL) {
     let dir = try Fixtures.temporaryDirectory()
     let images = try ImageStore(directory: dir.appending(path: "images"))
-    return (Store(container: try Store.inMemoryContainer(), imageStore: images), dir)
+    let store = Store(container: try Store.inMemoryContainer(), imageStore: images)
+    // Set the way the app sets it from Settings, so the tests exercise that path
+    // rather than a default nobody configures.
+    store.itemCap = 500
+    return (store, dir)
 }
 
 @MainActor

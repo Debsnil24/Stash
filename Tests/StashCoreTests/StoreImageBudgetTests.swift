@@ -7,7 +7,7 @@ private func makeImageStore(budget: Int) throws -> (Store, URL) {
     let dir = try Fixtures.temporaryDirectory()
     let images = try ImageStore(directory: dir.appending(path: "images"))
     let store = Store(container: try Store.inMemoryContainer(), imageStore: images)
-    store.imageBudgetBytesOverride = budget
+    store.imageBudgetBytes = budget
     return (store, dir)
 }
 
@@ -26,7 +26,7 @@ private func makeImageStore(budget: Int) throws -> (Store, URL) {
     try store.record(.image(png: Fixtures.makePNG(width: 1, height: 1, red: 0.3, green: 0, blue: 0)),
                      sourceBundleID: nil, at: Date(timeIntervalSince1970: 3))
 
-    let remaining = try store.items(matching: "", kind: .image)
+    let remaining = Store.filter(try store.allItems(), matching: "", kind: .image)
     #expect(remaining.count == 2)
     #expect(remaining.contains { $0.imageFilename == firstFile } == false)
     #expect(try store.imageStore.existingFilenames().contains(firstFile) == false)
@@ -51,17 +51,6 @@ private func makeImageStore(budget: Int) throws -> (Store, URL) {
         )
     }
 
-    #expect(try store.items(matching: "", kind: .image).contains { $0.imageFilename == pinnedFile })
+    #expect(Store.filter(try store.allItems(), matching: "", kind: .image).contains { $0.imageFilename == pinnedFile })
     #expect(try store.imageStore.existingFilenames().contains(pinnedFile))
-}
-
-@MainActor
-@Test func totalImageBytesCountsOnlyImageRows() throws {
-    let (store, dir) = try makeImageStore(budget: Int.max)
-    defer { try? FileManager.default.removeItem(at: dir) }
-
-    try store.record(.text("no bytes"), sourceBundleID: nil, at: Date(timeIntervalSince1970: 1))
-    try store.record(.image(png: Fixtures.onePixelPNG), sourceBundleID: nil, at: Date(timeIntervalSince1970: 2))
-
-    #expect(try store.totalImageBytes() == Fixtures.onePixelPNG.count)
 }

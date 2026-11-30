@@ -17,7 +17,7 @@ private func makeExpiryStore() throws -> (Store, URL) {
     let now = Date(timeIntervalSince1970: 1_000_000)
     try store.record(.text("ancient"), sourceBundleID: nil, at: now.addingTimeInterval(-1_000_000))
 
-    #expect(store.expiryOverride == nil)
+    #expect(store.expiryInterval == nil)
     try store.enforceExpiry(now: now)
 
     #expect(try store.allItems().count == 1)
@@ -30,7 +30,7 @@ private func makeExpiryStore() throws -> (Store, URL) {
 
     let now = Date(timeIntervalSince1970: 1_000_000)
     let oneWeek: TimeInterval = 7 * 24 * 60 * 60
-    store.expiryOverride = oneWeek
+    store.expiryInterval = oneWeek
 
     // Older than the threshold: should be evicted.
     try store.record(.text("stale"), sourceBundleID: nil, at: now.addingTimeInterval(-oneWeek - 10))
@@ -51,7 +51,7 @@ private func makeExpiryStore() throws -> (Store, URL) {
 
     let now = Date(timeIntervalSince1970: 1_000_000)
     let oneWeek: TimeInterval = 7 * 24 * 60 * 60
-    store.expiryOverride = oneWeek
+    store.expiryInterval = oneWeek
 
     let stale = try store.record(.text("pinned-but-stale"), sourceBundleID: nil,
                                   at: now.addingTimeInterval(-oneWeek * 10))
@@ -71,7 +71,7 @@ private func makeExpiryStore() throws -> (Store, URL) {
 
     let now = Date(timeIntervalSince1970: 1_000_000)
     let oneWeek: TimeInterval = 7 * 24 * 60 * 60
-    store.expiryOverride = oneWeek
+    store.expiryInterval = oneWeek
 
     let image = try store.record(.image(png: Fixtures.onePixelPNG), sourceBundleID: nil,
                                  at: now.addingTimeInterval(-oneWeek - 10))
@@ -90,7 +90,7 @@ private func makeExpiryStore() throws -> (Store, URL) {
 
     let start = Date(timeIntervalSince1970: 1_000_000)
     let oneWeek: TimeInterval = 7 * 24 * 60 * 60
-    store.expiryOverride = oneWeek
+    store.expiryInterval = oneWeek
 
     try store.record(.text("stale"), sourceBundleID: nil, at: start)
     // A later copy, past the threshold relative to the first item, triggers the

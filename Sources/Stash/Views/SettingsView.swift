@@ -494,7 +494,7 @@ struct PrivacySettings: View {
         var ids = model.settingsStore.settings.excludedBundleIDs
         guard !ids.contains(trimmed) else { newBundleID = ""; return }
         ids.append(trimmed)
-        model.applyExcludedBundleIDs(ids)
+        model.updateSettings { $0.excludedBundleIDs = ids }
         newBundleID = ""
     }
 
@@ -502,7 +502,7 @@ struct PrivacySettings: View {
         guard let selection else { return }
         var ids = model.settingsStore.settings.excludedBundleIDs
         ids.removeAll { $0 == selection }
-        model.applyExcludedBundleIDs(ids)
+        model.updateSettings { $0.excludedBundleIDs = ids }
         self.selection = nil
     }
 }

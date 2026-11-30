@@ -30,10 +30,7 @@ final class AppModel {
         self.store = store
         self.monitor = monitor
         self.settingsStore = settingsStore
-        monitor.filter = PrivacyFilter(excludedBundleIDs: Set(settingsStore.settings.excludedBundleIDs))
-        store.itemCapOverride = settingsStore.settings.effectiveHistoryLimit
-        store.expiryOverride = Self.expiryInterval(for: settingsStore.settings)
-        refresh()
+        applyLiveSettings()
     }
 
     static func live() throws -> AppModel {
@@ -100,12 +97,6 @@ final class AppModel {
         }
     }
 
-    /// `nil` when expiry is off, so `Store.enforceExpiry` skips straight past it.
-    private static func expiryInterval(for settings: AppSettings) -> TimeInterval? {
-        guard settings.expiryEnabled else { return nil }
-        return TimeInterval(settings.effectiveExpiryDays) * 24 * 60 * 60
-    }
-
     func refresh() {
         do {
             let all = try store.allItems()
@@ -164,13 +155,6 @@ final class AppModel {
         }
     }
 
-    func applyExcludedBundleIDs(_ ids: [String]) {
-        var settings = settingsStore.settings
-        settings.excludedBundleIDs = ids
-        settingsStore.settings = settings
-        monitor.filter = PrivacyFilter(excludedBundleIDs: Set(ids))
-    }
-
     // MARK: - Settings
 
     /// Every settings write goes through here so the change is persisted *and* pushed
@@ -197,58 +181,27 @@ final class AppModel {
     /// Non-nil when a confirmation dialog is waiting for the user's decision.
     var pendingExpiryChange: PendingExpiryChange?
 
-    /// The effective expiry threshold in seconds, or nil when expiry is off.
-    private static func expiryThreshold(for settings: AppSettings) -> TimeInterval? {
-        guard settings.expiryEnabled else { return nil }
-        return TimeInterval(settings.effectiveExpiryDays) * 24 * 60 * 60
-    }
-
-    /// Checks whether an expiry setting change would delete items, and if so, sets
-    /// `pendingExpiryChange` so the UI can show a confirmation dialog. Returns true
-    /// if the caller should wait for the dialog (i.e. the change has NOT been applied
-    /// yet), false if the change was applied immediately (no items would be deleted).
-    ///
-    /// The warning appears only when the effective threshold is getting shorter or
-    /// being turned on for the first time — lengthening or turning off never deletes
-    /// anything, so no dialog is shown.
-    @discardableResult
-    func requestExpiryChange(enabled: Bool, days: Int) -> Bool {
+    /// Applies an expiry change, or parks it in `pendingExpiryChange` for the
+    /// confirmation dialog when it would delete items (see `AppSettings.expiryChange`).
+    func requestExpiryChange(enabled: Bool, days: Int) {
         let current = settingsStore.settings
-        let currentThreshold = Self.expiryThreshold(for: current)
-        let clampedDays = min(max(days, AppSettings.expiryDaysRange.lowerBound),
-                              AppSettings.expiryDaysRange.upperBound)
-        let newThreshold = enabled ? TimeInterval(clampedDays) * 24 * 60 * 60 : nil
+        var proposed = current
+        proposed.expiryEnabled = enabled
+        proposed.expiryDays = days
+        let clampedDays = proposed.effectiveExpiryDays
 
-        // Only a shorter (or newly-enabled) threshold can delete items.
-        guard let newThreshold else {
-            // Turning expiry off — no deletion possible.
-            updateSettings { $0.expiryEnabled = false }
-            return false
+        let change = current.expiryChange(to: proposed) { interval in
+            (try? store.countExpirable(threshold: interval, now: Date())) ?? 0
         }
-
-        let wouldShorten: Bool
-        if let currentThreshold {
-            wouldShorten = newThreshold < currentThreshold
-        } else {
-            // Expiry was off; turning it on with any history.
-            wouldShorten = true
-        }
-
-        if wouldShorten {
-            let count = (try? store.countExpirable(threshold: newThreshold, now: Date())) ?? 0
-            if count > 0 {
-                pendingExpiryChange = PendingExpiryChange(enabled: enabled, days: clampedDays,
-                                                          deleteCount: count)
-                return true
+        switch change {
+        case .apply:
+            updateSettings {
+                $0.expiryEnabled = enabled
+                $0.expiryDays = clampedDays
             }
+        case .confirm(let count):
+            pendingExpiryChange = PendingExpiryChange(enabled: enabled, days: clampedDays, deleteCount: count)
         }
-
-        // No items at risk — apply immediately.
-        updateSettings {
-            $0.expiryEnabled = enabled
-            $0.expiryDays = clampedDays
-        }
-        return false
     }
 
     /// Called from the confirmation dialog's "Confirm" button.
@@ -270,15 +223,16 @@ final class AppModel {
     private func applyLiveSettings() {
         let settings = settingsStore.settings
         monitor.filter = PrivacyFilter(excludedBundleIDs: Set(settings.excludedBundleIDs))
-        store.itemCapOverride = settings.effectiveHistoryLimit
-        store.expiryOverride = Self.expiryInterval(for: settings)
+        store.itemCap = settings.effectiveHistoryLimit
+        store.expiryInterval = settings.expiryInterval
         do {
             try store.enforceItemCap()
             try store.enforceExpiry(now: Date())
-            refresh()
         } catch {
             statusMessage = "Could not apply the history limit: \(error.localizedDescription)"
         }
+        // Outside the `do`, so the list still loads at launch if enforcement fails.
+        refresh()
     }
 
     /// Read straight from `SMAppService` rather than from `AppSettings` — the user can
@@ -358,10 +312,10 @@ final class AppModel {
     }
 
     func updateShortcut(_ shortcut: HotkeyShortcut) {
-        var settings = settingsStore.settings
-        settings.hotkeyKeyCode = shortcut.keyCode
-        settings.hotkeyModifiers = shortcut.modifiers
-        settingsStore.settings = settings
+        updateSettings {
+            $0.hotkeyKeyCode = shortcut.keyCode
+            $0.hotkeyModifiers = shortcut.modifiers
+        }
         registerHotkey()
     }
 
@@ -410,9 +364,7 @@ final class AppModel {
         To have Stash paste for you automatically, grant Accessibility permission in \
         System Settings › Privacy & Security › Accessibility.
         """
-        var settings = settingsStore.settings
-        settings.hasShownAccessibilityExplainer = true
-        settingsStore.settings = settings
+        updateSettings { $0.hasShownAccessibilityExplainer = true }
     }
 
     /// The cursor: the row the keyboard acts on and the preview follows. Also the

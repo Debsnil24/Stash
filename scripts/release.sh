@@ -85,6 +85,10 @@ hdiutil create \
   "$DMG" >/dev/null
 echo "==> Packaged $DMG"
 
+# Sign the DMG too. The app inside is already signed, but an unsigned DMG has no
+# signature for Gatekeeper to assess, so `spctl` rejects the download itself.
+codesign --force --timestamp --sign "Developer ID Application" "$DMG"
+
 echo "==> Notarising"
 # --wait returns 0 even when Apple rejects the upload, so check the status explicitly.
 SUBMIT_OUT="$(xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait)"

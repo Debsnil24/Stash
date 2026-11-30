@@ -27,12 +27,46 @@ has no section here, the release stops rather than shipping empty notes.
   least one a–f letter to count as a colour. `#112233` still works; `112233` is now text.
 - **The expiry presets now apply** when clicked.
 - **No more scroll jump** when right-clicking a row or showing very long text.
+- **Search then ↩ pastes the top result.** The selection used to keep its old row
+  number when the list changed, so ↩ could paste the wrong item.
+- **Panel shortcuts stay in the panel.** ↩, esc, the arrows and ⌘1–9 no longer act
+  while you type in Settings or an alert.
+- **Paste problems are shown where you can see them**, in a small notice by the
+  pointer, instead of in the panel that has just closed.
+- **"Clear history now…" asks first**, and deleting several selected items keeps the
+  pinned ones.
+- **The global shortcut needs ⌘, ⌥ or ⌃.** A Shift-only shortcut would have fired on
+  every capital letter you typed.
+- **The selected row is readable**, and the hidden pin button no longer catches
+  clicks meant for the row.
+- **The Privacy pane no longer claims Stash has no network code** — the optional
+  update check is the one request it makes.
+
+### Security
+
+- **Notarised by Apple and built with the hardened runtime.** Stash is signed with a
+  Developer ID, so it opens with a normal double-click, and other processes can no
+  longer inject code into it to borrow its Accessibility permission. macOS shows Aeza
+  Innovations as the developer.
+- **More private copies are skipped:** markers used by 1Password, KeeWeb and other
+  password tools, plus text that is clearly a secret (AWS access keys, private-key
+  blocks, GitHub tokens).
+- **Whatever is on the clipboard when Stash starts is no longer recorded.**
+- **Paste only goes to the app you opened the panel from.** If another app has come
+  to the front, Stash leaves the item on the clipboard and tells you instead.
+- **History is owner-only and is scrubbed on delete:** the folder is 0700 and files
+  0600, it is excluded from Time Machine, deleted text is flushed out of the database
+  journal, and set-aside corrupt histories are removed with the rest.
+- **Crafted clipboard content can no longer hang or crash Stash:** images are checked
+  for size and frame count before decoding, rich text is capped, and the preview only
+  makes http and https links clickable.
+- **A copied file path containing a line break is not recorded**, so it cannot paste
+  as a different file.
 
 ### Changed
 
-- **Notarised by Apple.** Stash is now signed with a Developer ID, built with the
-  hardened runtime and notarised, so it opens with a normal double-click — no more
-  Privacy & Security › Open Anyway step. macOS shows Aeza Innovations as the developer.
+- **Tests:** unit tests for the app itself, CI on every push, a self-driving
+  end-to-end suite and load tests. See *Testing* in the README.
 
 ## [1.1.0] - 2026-08-05
 

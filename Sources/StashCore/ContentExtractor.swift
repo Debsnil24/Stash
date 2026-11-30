@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import ImageIO
 import os
+import UniformTypeIdentifiers
 
 public enum ExtractionResult: Equatable, Sendable {
     case captured(CapturedContent)
@@ -32,13 +33,17 @@ public enum ContentExtractor {
 
     /// Either side, in pixels. Generous for any real screenshot or photo.
     public static let maxImagePixelDimension = 16_384
+    /// Total pixels, about 400 MB decoded. Stops a tall-and-wide image that passes
+    /// the per-side limit, such as 16384 × 16384.
+    public static let maxImagePixelArea = 100_000_000
 
     private static let log = Logger(subsystem: "com.debsnil.stash", category: "extraction")
 
     @MainActor
     public static func extract(
         from pasteboard: PasteboardReading,
-        maxImageBytes: Int = ContentExtractor.maxImageBytes
+        maxImageBytes: Int = ContentExtractor.maxImageBytes,
+        maxImagePixelArea: Int = ContentExtractor.maxImagePixelArea
     ) -> ExtractionResult {
         // Files first: a Finder copy also puts the filename on as plain text, and the
         // file identity is the more useful of the two.
@@ -68,22 +73,8 @@ public enum ContentExtractor {
 
         // Image — reached only when the pasteboard carries no plain text. HTML-only
         // image copies (which carry alt text, not real text) land here too.
-        // Dimensions are read from the header first: a few KB of PNG can declare a
-        // bitmap that takes gigabytes to decode.
-        for type in [NSPasteboard.PasteboardType.png, .tiff] {
-            guard let data = pasteboard.data(forType: type),
-                  let size = pixelSize(of: data),
-                  max(size.width, size.height) > maxImagePixelDimension
-            else { continue }
-            log.notice("Skipping image of \(size.width)×\(size.height) pixels: over the dimension limit")
-            return .imageTooLarge(byteCount: data.count)
-        }
-        if let png = pngData(from: pasteboard) {
-            guard png.count <= maxImageBytes else {
-                log.notice("Skipping image of \(png.count) bytes: exceeds per-item limit of \(maxImageBytes)")
-                return .imageTooLarge(byteCount: png.count)
-            }
-            return .captured(.image(png: png))
+        if let image = extractImage(from: pasteboard, maxImageBytes: maxImageBytes, maxPixelArea: maxImagePixelArea) {
+            return image
         }
 
         // Last resort: a pasteboard with formatted text but no plain-text flavour.
@@ -227,45 +218,56 @@ public enum ContentExtractor {
 
     // MARK: - Images
 
-    /// Read from the image header via ImageIO, without decoding any pixels.
-    static func pixelSize(of data: Data) -> (width: Int, height: Int)? {
+    /// The PNG or TIFF flavour, validated from its header before any pixel is
+    /// decoded: a few KB of image data can declare a bitmap that takes gigabytes to
+    /// decode. Anything unreadable, multi-frame or too large is rejected rather than
+    /// handed to a decoder. `nil` means the pasteboard carries no image at all.
+    ///
+    /// PNG is kept as-is. Anything else (TIFF is what screenshots and most apps put
+    /// on the pasteboard) is decoded by the same validated `CGImageSource` and
+    /// re-encoded once, so the store only ever holds PNGs. ImageIO also reads the
+    /// macOS 26 screenshot TIFFs that `NSBitmapImageRep` rejects.
+    @MainActor
+    private static func extractImage(
+        from pasteboard: PasteboardReading,
+        maxImageBytes: Int,
+        maxPixelArea: Int
+    ) -> ExtractionResult? {
+        guard let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) else { return nil }
+
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) == 1,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int
-        else { return nil }
-        return (width, height)
-    }
-
-    /// PNG is taken as-is. TIFF (what screenshots and most apps put on the pasteboard)
-    /// is re-encoded once, so the store only ever holds PNGs.
-    ///
-    /// macOS 26 screenshots produce TIFF data that `NSBitmapImageRep(data:)` alone
-    /// cannot decode. `NSImage(pasteboard:)` uses `CGImageSource` internally which
-    /// handles these TIFF variants that `NSBitmapImageRep` rejects.
-    @MainActor
-    private static func pngData(from pasteboard: PasteboardReading) -> Data? {
-        if let png = pasteboard.data(forType: .png) {
-            return png
+        else {
+            log.notice("Skipping an image whose header is unreadable or holds several frames")
+            return .empty
+        }
+        guard max(width, height) <= maxImagePixelDimension, width * height <= maxPixelArea else {
+            log.notice("Skipping image of \(width)×\(height) pixels: over the dimension limit")
+            return .imageTooLarge(byteCount: data.count)
         }
 
-        if let nsImage = pasteboard.image(), nsImage.isValid,
-           let tiffData = nsImage.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiffData),
-           let pngData = rep.representation(using: .png, properties: [:])
-        {
-            return pngData
+        let png: Data
+        if CGImageSourceGetType(source) == UTType.png.identifier as CFString {
+            png = data
+        } else {
+            let output = NSMutableData()
+            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let destination = CGImageDestinationCreateWithData(
+                      output, UTType.png.identifier as CFString, 1, nil
+                  )
+            else { return .empty }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { return .empty }
+            png = output as Data
         }
 
-        // Raw TIFF, for a reader whose `image()` yields nothing. The variants only
-        // `NSImage` can decode were already tried through `pasteboard.image()` above.
-        if let tiff = pasteboard.data(forType: .tiff),
-           let rep = NSBitmapImageRep(data: tiff),
-           let pngData = rep.representation(using: .png, properties: [:])
-        {
-            return pngData
+        guard png.count <= maxImageBytes else {
+            log.notice("Skipping image of \(png.count) bytes: exceeds per-item limit of \(maxImageBytes)")
+            return .imageTooLarge(byteCount: png.count)
         }
-
-        return nil
+        return .captured(.image(png: png))
     }
 }

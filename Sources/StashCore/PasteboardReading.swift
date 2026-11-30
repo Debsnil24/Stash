@@ -10,9 +10,6 @@ public protocol PasteboardReading: AnyObject {
     var availableTypes: [NSPasteboard.PasteboardType] { get }
     func data(forType type: NSPasteboard.PasteboardType) -> Data?
     func string(forType type: NSPasteboard.PasteboardType) -> String?
-    /// Best-effort image from the pasteboard. `NSImage(pasteboard:)` handles more
-    /// TIFF variants than `NSBitmapImageRep(data:)` — critical for macOS screenshots.
-    func image() -> NSImage?
     /// File URLs only. A copied web link must not appear here, or every link would
     /// be filed under Files. Empty when the pasteboard carries no files.
     func fileURLs() -> [URL]
@@ -42,10 +39,6 @@ public final class SystemPasteboard: PasteboardReading {
 
     public func string(forType type: NSPasteboard.PasteboardType) -> String? {
         pasteboard.string(forType: type)
-    }
-
-    public func image() -> NSImage? {
-        NSImage(pasteboard: pasteboard)
     }
 
     public func fileURLs() -> [URL] {

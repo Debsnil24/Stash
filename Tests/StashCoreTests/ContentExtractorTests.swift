@@ -249,6 +249,43 @@ import Testing
 }
 
 @MainActor
+@Test func imageOverThePixelAreaLimitIsRejectedEvenWhenEachSideFits() {
+    // A real 100 MP image is too heavy for a unit test, and ImageIO will not report
+    // the size of a forged header that has no pixel data behind it, so the limit is
+    // lowered instead: a 4×4 image is 16 px, over a 15 px allowance.
+    let png = Fixtures.makePNG(width: 4, height: 4, red: 0, green: 1, blue: 0)
+    let pasteboard = FakePasteboard()
+    pasteboard.set([.png: png])
+
+    #expect(ContentExtractor.extract(from: pasteboard, maxImagePixelArea: 15)
+        == .imageTooLarge(byteCount: png.count))
+    #expect(ContentExtractor.extract(from: pasteboard, maxImagePixelArea: 64 * 64)
+        == .captured(.image(png: png)))
+}
+
+@MainActor
+@Test func unreadableImageDataIsRejectedRatherThanStored() {
+    let pasteboard = FakePasteboard()
+    pasteboard.set([.png: Data("not an image".utf8)])
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .empty)
+}
+
+@MainActor
+@Test func multiFrameImageIsRejected() throws {
+    let frame = try #require(NSBitmapImageRep(data: Fixtures.onePixelPNG)?.cgImage)
+    let output = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(output, "public.tiff" as CFString, 2, nil))
+    CGImageDestinationAddImage(destination, frame, nil)
+    CGImageDestinationAddImage(destination, frame, nil)
+    #expect(CGImageDestinationFinalize(destination))
+
+    let pasteboard = FakePasteboard()
+    pasteboard.set([.tiff: output as Data])
+    #expect(ContentExtractor.extract(from: pasteboard) == .empty)
+}
+
+@MainActor
 @Test func oversizedRTFIsCapturedAsPlainTextWithoutFormatting() {
     let pasteboard = FakePasteboard()
     let huge = "{\\rtf1 " + String(repeating: "x", count: ContentExtractor.maxRTFBytes) + "}"

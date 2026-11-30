@@ -100,7 +100,12 @@ public final class ClipboardMonitor {
             return .skippedOversizedImage(byteCount: byteCount)
         case .captured(let content):
             // Checked on the extracted text, since the type list above cannot see it.
-            if content.kind == .text, let text = content.previewText, PrivacyFilter.containsSecret(text) {
+            // Links too: a token inside a URL is still a token. When the copy had
+            // only formatting, `previewText` is the plain text parsed from it.
+            if content.kind == .text || content.kind == .link,
+               let text = content.previewText,
+               PrivacyFilter.containsSecret(text)
+            {
                 log.debug("Skipping clipboard change: looks like a credential")
                 return .filtered(.secret)
             }

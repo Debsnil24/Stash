@@ -23,10 +23,6 @@ final class FakePasteboard: PasteboardReading {
         contents[type].flatMap { String(data: $0, encoding: .utf8) }
     }
 
-    func image() -> NSImage? {
-        nil
-    }
-
     func fileURLs() -> [URL] {
         files
     }

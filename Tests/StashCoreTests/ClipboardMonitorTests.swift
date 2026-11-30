@@ -156,6 +156,29 @@ private struct Harness {
 }
 
 @MainActor
+@Test func aCredentialInsideALinkIsNotRecorded() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    harness.pasteboard.setText("https://example.com/hook?token=gh" + "p_" + String(repeating: "a1B2", count: 9))
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .filtered(.secret))
+    #expect(try harness.store.allItems().isEmpty)
+}
+
+@MainActor
+@Test func aCredentialInFormattedOnlyTextIsNotRecorded() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    let attributed = NSAttributedString(string: "key: AKIA" + "IOSFODNN7EXAMPLE")
+    let rtf = try #require(attributed.rtf(from: NSRange(location: 0, length: attributed.length),
+                                          documentAttributes: [:]))
+    harness.pasteboard.set([.rtf: rtf])
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .filtered(.secret))
+    #expect(try harness.store.allItems().isEmpty)
+}
+
+@MainActor
 @Test func aStoreFailureIsReportedAsFailedNotEmpty() throws {
     let harness = try Harness()
     defer { harness.cleanUp() }

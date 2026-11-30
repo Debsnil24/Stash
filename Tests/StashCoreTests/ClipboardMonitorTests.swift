@@ -129,6 +129,23 @@ private struct Harness {
 }
 
 @MainActor
+@Test func aStoreFailureIsReportedAsFailedNotEmpty() throws {
+    let harness = try Harness()
+    defer { harness.cleanUp() }
+
+    // A plain file where the images folder should be makes the PNG write throw.
+    let images = harness.directory.appending(path: "images")
+    try FileManager.default.removeItem(at: images)
+    try Data().write(to: images)
+    var reported = false
+    harness.monitor.onError = { _ in reported = true }
+
+    harness.pasteboard.set([.png: Fixtures.onePixelPNG])
+    #expect(harness.monitor.tick(now: Date(timeIntervalSince1970: 1)) == .failed)
+    #expect(reported)
+}
+
+@MainActor
 @Test func emptyPasteboardChangeIsSkipped() throws {
     let harness = try Harness()
     defer { harness.cleanUp() }

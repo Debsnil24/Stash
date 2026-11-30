@@ -337,8 +337,11 @@ final class AppModel {
     var accessibilityExplainer: String?
 
     func paste(_ item: ClipboardItem) {
-        pasteCoordinator.pasteAsPlainText = settingsStore.settings.pasteAsPlainText
-        let outcome = pasteCoordinator.paste(item, imageStore: store.imageStore)
+        let outcome = pasteCoordinator.paste(
+            item,
+            imageStore: store.imageStore,
+            asPlainText: settingsStore.settings.pasteAsPlainText
+        )
         refresh()
 
         reportAccessibility(outcome)
@@ -462,7 +465,6 @@ final class AppModel {
             return
         }
 
-        pasteCoordinator.pasteAsPlainText = settingsStore.settings.pasteAsPlainText
         let result = pasteCoordinator.paste(items, imageStore: store.imageStore)
         selectedIDs = []
         refresh()

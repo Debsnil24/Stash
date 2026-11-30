@@ -29,12 +29,10 @@ public struct MultiPastePlan: Equatable, Sendable {
 
 @MainActor
 public enum PasteComposer {
-    public static let defaultSeparator = "\n"
-
     /// Items paste in the order they were originally copied — oldest first — which is
     /// the reverse of how the panel lists them. Assembling a snippet from parts
     /// gathered in sequence is the common case, and newest-first would invert it.
-    public static func pasteOrder(_ items: [ClipboardItem]) -> [ClipboardItem] {
+    static func pasteOrder(_ items: [ClipboardItem]) -> [ClipboardItem] {
         items.enumerated()
             .sorted { left, right in
                 if left.element.lastCopiedAt != right.element.lastCopiedAt {
@@ -46,10 +44,7 @@ public enum PasteComposer {
             .map(\.element)
     }
 
-    public static func plan(
-        for items: [ClipboardItem],
-        separator: String = defaultSeparator
-    ) -> MultiPastePlan {
+    public static func plan(for items: [ClipboardItem]) -> MultiPastePlan {
         let ordered = pasteOrder(items)
 
         // Files keep their identity: several file rows paste as several file URLs, the
@@ -70,7 +65,7 @@ public enum PasteComposer {
 
         // Plain text, even where an item carries RTF: a block assembled from several
         // sources reads as a ransom note when each part keeps its own styling.
-        let text = joinable.compactMap(\.text).joined(separator: separator)
+        let text = joinable.compactMap(\.text).joined(separator: "\n")
         return MultiPastePlan(payload: .text(text), skippedImageCount: images.count)
     }
 }

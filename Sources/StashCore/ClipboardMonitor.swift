@@ -16,6 +16,8 @@ public final class ClipboardMonitor {
         case skippedEmpty
         case skippedOversizedImage(byteCount: Int)
         case recorded(hash: String)
+        /// The store threw. Reported through `onError`, distinct from an empty copy.
+        case failed
     }
 
     public var filter = PrivacyFilter()
@@ -101,7 +103,7 @@ public final class ClipboardMonitor {
             } catch {
                 log.error("Failed to record clipboard item: \(error.localizedDescription)")
                 onError?(error)
-                return .skippedEmpty
+                return .failed
             }
         }
     }

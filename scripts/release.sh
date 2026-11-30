@@ -1,12 +1,16 @@
 #!/bin/bash
-# Builds a release Stash.app, packages it as a DMG, and (when a Developer ID identity
-# and notarytool credentials exist) notarises and staples it.
+# Builds a release Stash.app, packages it as a DMG, notarises and staples it.
 #
 #   scripts/release.sh 1.0.0
 #
-# Without a Developer ID the DMG still works — users allow it once in Privacy & Security › Open Anyway, or
-# run the xattr command the README documents. Notarisation is skipped, not faked.
+# Needs a "Developer ID Application" identity in the keychain and a notarytool keychain
+# profile (default name: aeza-notary; override with NOTARY_PROFILE):
+#   xcrun notarytool store-credentials aeza-notary --key AuthKey_<ID>.p8 \
+#     --key-id <ID> --issuer <ISSUER_ID>
+# Without both it stops before building: an unnotarised DMG is not shipped.
 set -euo pipefail
+
+NOTARY_PROFILE="${NOTARY_PROFILE:-aeza-notary}"
 
 VERSION="${1:-}"
 if [[ -z "$VERSION" ]]; then
@@ -20,6 +24,17 @@ fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+
+# Check signing and notarisation up front, so a missing credential fails in a second
+# rather than after the tests and the build.
+if ! security find-identity -v -p codesigning 2>/dev/null | grep -q "Developer ID Application"; then
+  echo "No 'Developer ID Application' identity in the keychain." >&2
+  exit 1
+fi
+if ! xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
+  echo "notarytool profile '$NOTARY_PROFILE' is missing or invalid." >&2
+  exit 1
+fi
 
 DIST="$ROOT/dist"
 DMG="$DIST/Stash-$VERSION.dmg"
@@ -70,21 +85,17 @@ hdiutil create \
   "$DMG" >/dev/null
 echo "==> Packaged $DMG"
 
-# Notarisation, only when it can actually succeed. `notarytool` needs a stored
-# keychain profile: xcrun notarytool store-credentials stash-notary --apple-id ... \
-#   --team-id ... --password <app-specific-password>
-IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
-  | grep "Developer ID Application" | head -1 || true)"
-
-if [[ -n "$IDENTITY" ]] && xcrun notarytool history --keychain-profile stash-notary >/dev/null 2>&1; then
-  echo "==> Notarising"
-  xcrun notarytool submit "$DMG" --keychain-profile stash-notary --wait
-  xcrun stapler staple "$DMG"
-  echo "==> Notarised and stapled"
-else
-  echo "==> Skipping notarisation (no Developer ID identity or no 'stash-notary' profile)"
-  echo "    The DMG is not notarised. First launch on another Mac needs Privacy & Security › Open Anyway."
+echo "==> Notarising"
+# --wait returns 0 even when Apple rejects the upload, so check the status explicitly.
+SUBMIT_OUT="$(xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait)"
+echo "$SUBMIT_OUT"
+if ! grep -q "status: Accepted" <<<"$SUBMIT_OUT"; then
+  echo "Notarisation was not accepted. Inspect with: xcrun notarytool log <id> --keychain-profile $NOTARY_PROFILE" >&2
+  exit 1
 fi
+xcrun stapler staple "$DMG"
+spctl --assess --type open --context context:primary-signature -v "$DMG"
+echo "==> Notarised, stapled and accepted by Gatekeeper"
 
 # Assemble the release notes: the install instructions people need first, then this
 # version's changelog section verbatim.
@@ -92,21 +103,8 @@ fi
   cat <<'PREAMBLE'
 ## Install
 
-Open the DMG and drag Stash to Applications.
-
-Stash is signed but **not notarised** yet, so macOS blocks the first launch. To allow
-it, once:
-
-1. Open Stash. macOS says it can't verify the app — click **Done**.
-2. Open **System Settings › Privacy & Security** and scroll down to the
-   *"Stash" was blocked* message.
-3. Click **Open Anyway**, enter your password, then click **Open**.
-
-If macOS says the app is damaged, or you prefer the terminal:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/Stash.app
-```
+Open the DMG and drag Stash to Applications. Stash is signed and notarised by Apple, so
+it opens like any other app.
 
 PREAMBLE
   extract_changelog "$VERSION"

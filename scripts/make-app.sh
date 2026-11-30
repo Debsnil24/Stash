@@ -53,10 +53,13 @@ fi
 
 if [[ -n "$IDENTITY" ]]; then
   echo "==> Signing with $KIND: $IDENTITY"
+  # Hardened runtime on every certificate build, not just Developer ID: without it
+  # another process can inject a library (DYLD_INSERT_LIBRARIES) into Stash and
+  # inherit its Accessibility grant. Stash needs no runtime exceptions.
   if [[ "$KIND" == "Developer ID" ]]; then
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
   else
-    codesign --force --sign "$IDENTITY" "$APP"
+    codesign --force --options runtime --sign "$IDENTITY" "$APP"
   fi
 else
   echo "==> No signing identity found; signing ad-hoc"

@@ -30,9 +30,9 @@ has no section here, the release stops rather than shipping empty notes.
 
 ### Changed
 
-- **Install instructions match current macOS.** Since macOS 15, right-click → Open no
-  longer gets past Gatekeeper for apps that are not notarised; the README and release
-  notes now describe the Privacy & Security › Open Anyway step instead.
+- **Notarised by Apple.** Stash is now signed with a Developer ID, built with the
+  hardened runtime and notarised, so it opens with a normal double-click — no more
+  Privacy & Security › Open Anyway step. macOS shows Aeza Innovations as the developer.
 
 ## [1.1.0] - 2026-08-05
 

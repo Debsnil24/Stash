@@ -63,22 +63,12 @@ may be attributed to the wrong app.
 Download `Stash-<version>.dmg` from [Releases][releases], open it and drag Stash to
 Applications.
 
-Stash is signed but **not notarised** yet, so macOS blocks the first launch. To allow
-it, once:
+From 1.2.0 Stash is signed with a Developer ID and notarised by Apple, so it opens like
+any other app. It is distributed under the Aeza Innovations developer account, so
+macOS shows that name as the developer.
 
-1. Open Stash. macOS says it can't verify the app — click **Done**.
-2. Open **System Settings › Privacy & Security** and scroll down to the
-   *"Stash" was blocked* message.
-3. Click **Open Anyway**, enter your password, then click **Open**.
-
-(The old right-click → Open shortcut stopped working in macOS 15.)
-
-If macOS reports the app is *damaged*, or you prefer the terminal, clear the quarantine
-flag instead:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/Stash.app
-```
+Versions 1.0.0 and 1.1.0 were not notarised. If you install one of those, allow it
+once in **System Settings › Privacy & Security › Open Anyway**.
 
 ### Permissions
 
@@ -145,8 +135,9 @@ hotkey grant and the open-at-login toggle need `scripts/make-app.sh`.
 scripts/release.sh 1.0.1
 ```
 
-Stamps the version, runs the tests, builds the app, packages a DMG in `dist/`, and
-notarises it if a Developer ID identity plus a `stash-notary` keychain profile exist.
+Stamps the version, runs the tests, builds the app, packages a DMG in `dist/`, then
+notarises and staples it. It needs a Developer ID identity and a notarytool keychain
+profile (`aeza-notary`, or set `NOTARY_PROFILE`), and stops before building without them.
 It also extracts that version's section from [`CHANGELOG.md`](CHANGELOG.md) as the
 release notes, and refuses to run if the section is missing — so a release can never
 ship notes that disagree with the changelog. It prints the git and `gh release`

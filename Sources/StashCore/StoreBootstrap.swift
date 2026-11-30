@@ -64,7 +64,9 @@ public enum StoreBootstrap {
         }
     }
 
-    /// Moves the database and its SQLite sidecars into `Stash-corrupt-<date>/`.
+    /// Moves the database, its SQLite sidecars and Core Data's folder of externally
+    /// stored values into `Stash-corrupt-<date>/`. The folder goes too, so "clear
+    /// history" (which deletes these copies) leaves none of it behind.
     private static func moveAside(storeURL: URL, in supportDirectory: URL, now: Date) throws -> URL {
         let fileManager = FileManager.default
         var destination = supportDirectory.appending(
@@ -81,10 +83,14 @@ public enum StoreBootstrap {
         }
         try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
 
-        for source in databaseFiles(storeURL) where fileManager.fileExists(atPath: source.path) {
+        let externalData = storeURL.deletingLastPathComponent().appending(
+            path: ".\(storeURL.deletingPathExtension().lastPathComponent)_SUPPORT",
+            directoryHint: .isDirectory
+        )
+        for source in databaseFiles(storeURL) + [externalData] where fileManager.fileExists(atPath: source.path) {
             try fileManager.moveItem(
                 at: source,
-                to: destination.appending(path: source.lastPathComponent, directoryHint: .notDirectory)
+                to: destination.appending(path: source.lastPathComponent)
             )
         }
         return destination

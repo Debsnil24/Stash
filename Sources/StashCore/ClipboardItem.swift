@@ -11,7 +11,11 @@ public final class ClipboardItem {
     public var kindRaw: String = ItemKind.text.rawValue
     /// Plain text for `.text`, the plain rendering for `.richText`, `nil` for `.image`.
     public var text: String?
-    public var rtfData: Data?
+    /// Up to 2 MB per item. External storage lets SQLite keep large values in files
+    /// beside the database (`.Stash_SUPPORT`), loaded only when read, so fetching the
+    /// list does not pull every formatted copy into memory. Rows written before 1.2.1
+    /// keep their inline value and read back unchanged.
+    @Attribute(.externalStorage) public var rtfData: Data?
     /// `<uuid>.png` relative to the images directory. Bytes live in `ImageStore`.
     public var imageFilename: String?
     public var imageByteCount: Int = 0

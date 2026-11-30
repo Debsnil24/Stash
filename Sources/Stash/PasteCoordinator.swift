@@ -67,7 +67,9 @@ final class PasteCoordinator {
 
         panel.hide(restoringFocus: true)
 
-        guard Paster.isTrusted else { return .copiedOnly }
+        // A test build may share the real app's Accessibility grant; it must never
+        // type ⌘V into whatever the user has in front.
+        guard Paster.isTrusted, !E2E.isEnabled else { return .copiedOnly }
 
         // Give the previous app a moment to become frontmost before the keystroke lands.
         // The keystroke goes to whatever is frontmost then, so it is only sent if that

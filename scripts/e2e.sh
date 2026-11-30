@@ -22,8 +22,9 @@ RUN="$RANDOM$RANDOM"
 
 # A filtered copy leaves no trace, so each negative check is followed by a sentinel
 # copy: once the sentinel is recorded, the monitor has definitely seen the change
-# before it.
-sentinel() { local s="sentinel-$RUN-$1"; printf %s "$s" | pbcopy; wait_for_text "$s"; }
+# before it. The pause spans two 0.2 s polls, so the two writes cannot land in one
+# poll and the filtered one go unexamined.
+sentinel() { sleep 0.5; local s="sentinel-$RUN-$1"; printf %s "$s" | pbcopy; wait_for_text "$s"; }
 
 # a) plain text
 TEXT="stash e2e text $RUN"

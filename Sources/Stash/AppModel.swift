@@ -105,23 +105,32 @@ final class AppModel {
         }
     }
 
+    /// The store revision `kindCounts` was computed at, so a search keystroke does not
+    /// recount 20,000 rows that have not changed.
+    @ObservationIgnored private var countedRevision: Int?
+
     func refresh() {
         do {
             let all = try store.allItems()
-            totalCount = all.count
-            kindCounts = Dictionary(grouping: all, by: \.kind).mapValues(\.count)
+            if countedRevision != store.revision {
+                totalCount = all.count
+                kindCounts = all.reduce(into: [:]) { $0[$1.kind, default: 0] += 1 }
+                countedRevision = store.revision
+            }
             items = Store.filter(all, matching: searchText, kind: kindFilter)
         } catch {
             items = []
             kindCounts = [:]
             totalCount = 0
+            countedRevision = nil
             statusMessage = "Could not read history: \(error.localizedDescription)"
         }
         selectedIndex = items.isEmpty ? 0 : min(selectedIndex, items.count - 1)
         // Drop anything the filter, the search or an eviction removed, so the
         // selection can never include a row the user cannot see.
-        let visible = Set(items.map(\.persistentModelID))
-        selectedIDs.formIntersection(visible)
+        if !selectedIDs.isEmpty {
+            selectedIDs.formIntersection(items.map(\.persistentModelID))
+        }
     }
 
     /// `nil` means the All chip.
@@ -400,7 +409,8 @@ final class AppModel {
     /// currently visible: pasting something scrolled out of view by a search would be
     /// a nasty surprise.
     var selectedItems: [ClipboardItem] {
-        let selected = items.filter { selectedIDs.contains($0.persistentModelID) }
+        // Read on every render: skip the pass over every row when nothing is selected.
+        let selected = selectedIDs.isEmpty ? [] : items.filter { selectedIDs.contains($0.persistentModelID) }
         return selected.isEmpty ? [selectedItem].compactMap { $0 } : selected
     }
 

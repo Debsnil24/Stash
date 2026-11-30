@@ -5,35 +5,36 @@ struct PanelView: View {
     @Bindable var model: AppModel
     @FocusState private var searchFocused: Bool
     /// Which row the pointer is over, so a right-click can select it without the
-    /// context menu builder having to mutate anything.
-    @State private var hoveredIndex: Int?
+    /// context menu builder having to mutate anything. A plain class, not `@State
+    /// Int?`: only the right-click handler reads it, and as view state every hover
+    /// change re-rendered the whole panel, preview included.
+    private final class HoverTracker {
+        var index: Int?
+    }
+    @State private var hover = HoverTracker()
 
     var body: some View {
-        // One timeline for the whole panel drives every relative timestamp, instead
-        // of each row owning a timer.
-        TimelineView(.periodic(from: .now, by: 30)) { timeline in
-            VStack(spacing: 0) {
-                header
-                Divider().opacity(0.5)
-                categoryChips
-                Divider().opacity(0.5)
+        VStack(spacing: 0) {
+            header
+            Divider().opacity(0.5)
+            categoryChips
+            Divider().opacity(0.5)
 
-                HSplitLayout {
-                    listOrEmptyState(now: timeline.date)
-                } detail: {
-                    PreviewPane(
-                        item: model.selectedItem,
-                        selection: model.selectedItems,
-                        imageStore: model.store.imageStore
-                    )
-                }
+            HSplitLayout {
+                listOrEmptyState
+            } detail: {
+                PreviewPane(
+                    item: model.selectedItem,
+                    selection: model.selectedItems,
+                    imageStore: model.store.imageStore
+                )
+            }
 
-                Divider().opacity(0.5)
-                shortcutBar
+            Divider().opacity(0.5)
+            shortcutBar
 
-                if let message = model.statusMessage {
-                    statusBar(message)
-                }
+            if let message = model.statusMessage {
+                statusBar(message)
             }
         }
         .background(PanelBackground())
@@ -48,7 +49,7 @@ struct PanelView: View {
                 onNumber: { model.pasteRow(at: $0 - 1) },
                 onSettings: { model.openSettings() },
                 onRightClick: {
-                    guard let index = hoveredIndex else { return }
+                    guard let index = hover.index else { return }
                     model.selectForContextMenu(at: index)
                 }
             )
@@ -108,6 +109,7 @@ struct PanelView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
+                .accessibilityLabel("Clear search")
             }
 
             Divider()
@@ -125,6 +127,7 @@ struct PanelView: View {
             }
             .buttonStyle(.plain)
             .help("Settings (⌘,)")
+            .accessibilityLabel("Settings")
         }
         .padding(.leading, 14)
         .padding(.trailing, 10)
@@ -184,30 +187,36 @@ struct PanelView: View {
     // MARK: - List
 
     @ViewBuilder
-    private func listOrEmptyState(now: Date) -> some View {
+    private var listOrEmptyState: some View {
         if model.items.isEmpty {
             emptyState
         } else {
-            list(now: now)
+            list
         }
     }
 
-    private func list(now: Date) -> some View {
+    private var list: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(model.items.enumerated()), id: \.element.persistentModelID) { index, item in
+                        let isSelected = model.isSelected(item)
                         ItemRow(
                             item: item,
-                            isSelected: model.isSelected(item),
+                            isSelected: isSelected,
                             imageStore: model.store.imageStore,
-                            now: now,
                             onTogglePin: { model.togglePin(item) },
-                            onHoverChanged: { hovering in
-                                if hovering { hoveredIndex = index }
-                                else if hoveredIndex == index { hoveredIndex = nil }
+                            onHoverChanged: { [hover] hovering in
+                                if hovering { hover.index = index }
+                                else if hover.index == index { hover.index = nil }
                             }
                         )
+                        // One element per row for VoiceOver, with the row's mouse-only
+                        // gestures offered as named actions.
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAction(named: "Paste") { model.paste(item) }
+                        .accessibilityAction(named: item.isPinned ? "Unpin" : "Pin") { model.togglePin(item) }
                         // Keyed by identity, not by index: indices shift when the
                         // filter or the search changes, which sent `scrollTo` to the
                         // wrong row.
@@ -369,6 +378,7 @@ struct PanelView: View {
             }
             .buttonStyle(.plain)
             .help("Dismiss")
+            .accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

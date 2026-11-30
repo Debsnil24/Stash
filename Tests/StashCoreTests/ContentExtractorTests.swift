@@ -205,6 +205,15 @@ import Testing
         == .captured(.file(paths: ["/tmp/one.txt", "/tmp/two.txt"])))
 }
 
+@MainActor
+@Test func aFilePathContainingALineBreakIsNotCaptured() {
+    // Stored newline-joined, this would replay as `/tmp/a` and `/etc/passwd`.
+    let pasteboard = FakePasteboard()
+    pasteboard.setFiles(["/tmp/a\n/etc/passwd"])
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .empty)
+}
+
 // MARK: - Empty and oversized
 
 @MainActor
@@ -227,6 +236,28 @@ import Testing
 
     let result = ContentExtractor.extract(from: pasteboard, maxImageBytes: 1)
     #expect(result == .imageTooLarge(byteCount: Fixtures.onePixelPNG.count))
+}
+
+@MainActor
+@Test func imageWiderThanTheDimensionLimitIsRejectedBeforeDecoding() {
+    let wide = Fixtures.makePNG(width: ContentExtractor.maxImagePixelDimension + 1, height: 1,
+                                red: 0, green: 0, blue: 0)
+    let pasteboard = FakePasteboard()
+    pasteboard.set([.png: wide])
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .imageTooLarge(byteCount: wide.count))
+}
+
+@MainActor
+@Test func oversizedRTFIsCapturedAsPlainTextWithoutFormatting() {
+    let pasteboard = FakePasteboard()
+    let huge = "{\\rtf1 " + String(repeating: "x", count: ContentExtractor.maxRTFBytes) + "}"
+    pasteboard.set([
+        .string: Data("short plain".utf8),
+        .rtf: Data(huge.utf8),
+    ])
+
+    #expect(ContentExtractor.extract(from: pasteboard) == .captured(.text("short plain")))
 }
 
 @MainActor

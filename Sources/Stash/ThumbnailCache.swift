@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import StashCore
 
 /// Row thumbnails, decoded once.
@@ -30,32 +31,42 @@ final class ThumbnailCache {
         return dimensions[filename] ?? nil
     }
 
-    /// The full-size image, for the preview pane only. Not cached: one at a time,
-    /// and holding 500 MB of decoded bitmaps would be worse than re-reading.
+    /// The full-size image, for the preview pane only. Only the last one is kept:
+    /// the pane shows one at a time, so this saves re-reading it on every render
+    /// without holding 500 MB of decoded bitmaps.
+    private var lastFullImage: (filename: String, image: NSImage?)?
+
     func fullImage(forFilename filename: String, in store: ImageStore) -> NSImage? {
-        store.data(forFilename: filename).flatMap(NSImage.init(data:))
+        if let lastFullImage, lastFullImage.filename == filename { return lastFullImage.image }
+        let image = store.data(forFilename: filename).flatMap(NSImage.init(data:))
+        lastFullImage = (filename, image)
+        return image
     }
 
     func invalidate(filename: String) {
         thumbnails[filename] = nil
         dimensions[filename] = nil
+        if lastFullImage?.filename == filename { lastFullImage = nil }
     }
 
+    /// ImageIO decodes straight to the thumbnail size, so a large image is never
+    /// fully decoded just to draw a 34 pt badge.
     private func load(filename: String, in store: ImageStore) -> (thumbnail: NSImage?, size: NSSize?) {
         guard let data = store.data(forFilename: filename),
-              let source = NSBitmapImageRep(data: data)
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
         else { return (nil, nil) }
 
-        let pixelSize = NSSize(width: source.pixelsWide, height: source.pixelsHigh)
-        let scale = min(maxEdge / max(pixelSize.width, 1), maxEdge / max(pixelSize.height, 1), 1)
-        let target = NSSize(width: max(pixelSize.width * scale, 1), height: max(pixelSize.height * scale, 1))
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxEdge,
+        ]
+        let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            .map { NSImage(cgImage: $0, size: .zero) }
 
-        let thumbnail = NSImage(size: target)
-        thumbnail.lockFocus()
-        NSGraphicsContext.current?.imageInterpolation = .high
-        source.draw(in: NSRect(origin: .zero, size: target))
-        thumbnail.unlockFocus()
-
-        return (thumbnail, pixelSize)
+        return (thumbnail, NSSize(width: width, height: height))
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Bounds how much of an item's text ever reaches the UI.
@@ -53,5 +54,21 @@ public enum TextPreview {
             return Bounded(text: text, isTruncated: false, fullCount: nil)
         }
         return Bounded(text: String(text[..<cut]), isTruncated: true, fullCount: text.count)
+    }
+
+    /// The preview pane's slice of a formatted item: the same bound as `bounded`,
+    /// with links removed. A styled snippet copied from anywhere can carry links
+    /// whose text says one thing and whose target is another; the preview is for
+    /// reading, so nothing in it should be clickable.
+    public static func formatted(rtf: Data, limit: Int = detailLimit) -> (text: NSAttributedString, isTruncated: Bool)? {
+        guard let parsed = NSAttributedString(rtf: rtf, documentAttributes: nil) else { return nil }
+        let isTruncated = parsed.length > limit
+        let bounded = NSMutableAttributedString(
+            attributedString: isTruncated
+                ? parsed.attributedSubstring(from: NSRange(location: 0, length: limit))
+                : parsed
+        )
+        bounded.removeAttribute(.link, range: NSRange(location: 0, length: bounded.length))
+        return (bounded, isTruncated)
     }
 }

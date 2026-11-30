@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import os
 
 public enum ExtractionResult: Equatable, Sendable {
@@ -25,6 +26,13 @@ public enum ContentExtractor {
     /// past this size the item is still captured, just without its formatting.
     public static let maxHTMLConversionBytes = 256 * 1024
 
+    /// RTF is parsed on the main actor too, at capture and again for the preview.
+    /// Past this size the item is captured as plain text without its formatting.
+    public static let maxRTFBytes = 2 * 1024 * 1024
+
+    /// Either side, in pixels. Generous for any real screenshot or photo.
+    public static let maxImagePixelDimension = 16_384
+
     private static let log = Logger(subsystem: "com.debsnil.stash", category: "extraction")
 
     @MainActor
@@ -36,7 +44,15 @@ public enum ContentExtractor {
         // file identity is the more useful of the two.
         let fileURLs = pasteboard.fileURLs()
         if !fileURLs.isEmpty {
-            return .captured(.file(paths: fileURLs.map(\.path)))
+            let paths = fileURLs.map(\.path)
+            // Paths are stored one per line, so a name containing a line break would
+            // replay as several files of the attacker's choosing. Not falling through
+            // to text: that would record the same path as a string instead.
+            guard !paths.contains(where: { $0.contains(where: \.isNewline) }) else {
+                log.notice("Skipping a file copy whose path contains a line break")
+                return .empty
+            }
+            return .captured(.file(paths: paths))
         }
 
         // A real NSColor on the pasteboard (color pickers, design tools).
@@ -52,6 +68,16 @@ public enum ContentExtractor {
 
         // Image — reached only when the pasteboard carries no plain text. HTML-only
         // image copies (which carry alt text, not real text) land here too.
+        // Dimensions are read from the header first: a few KB of PNG can declare a
+        // bitmap that takes gigabytes to decode.
+        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+            guard let data = pasteboard.data(forType: type),
+                  let size = pixelSize(of: data),
+                  max(size.width, size.height) > maxImagePixelDimension
+            else { continue }
+            log.notice("Skipping image of \(size.width)×\(size.height) pixels: over the dimension limit")
+            return .imageTooLarge(byteCount: data.count)
+        }
         if let png = pngData(from: pasteboard) {
             guard png.count <= maxImageBytes else {
                 log.notice("Skipping image of \(png.count) bytes: exceeds per-item limit of \(maxImageBytes)")
@@ -166,6 +192,10 @@ public enum ContentExtractor {
     /// main actor (see `maxHTMLConversionBytes`).
     @MainActor
     private static func formattedText(from pasteboard: PasteboardReading) -> (plain: String, rtf: Data)? {
+        if let rtf = pasteboard.data(forType: .rtf), rtf.count > maxRTFBytes {
+            log.notice("Skipping RTF of \(rtf.count) bytes: over the formatting limit")
+            return nil
+        }
         if let rtf = pasteboard.data(forType: .rtf),
            let attributed = NSAttributedString(rtf: rtf, documentAttributes: nil),
            !attributed.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -196,6 +226,16 @@ public enum ContentExtractor {
     }
 
     // MARK: - Images
+
+    /// Read from the image header via ImageIO, without decoding any pixels.
+    static func pixelSize(of data: Data) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        return (width, height)
+    }
 
     /// PNG is taken as-is. TIFF (what screenshots and most apps put on the pasteboard)
     /// is re-encoded once, so the store only ever holds PNGs.

@@ -65,11 +65,11 @@ With [Homebrew](https://brew.sh):
 ```bash
 brew tap debsnil24/tap
 brew trust debsnil24/tap
-brew install --cask stash-clipboard
+brew install --cask stashapp
 ```
 
-The cask is `stash-clipboard` because Homebrew already has an unrelated `stash`.
-`brew uninstall --zap --cask stash-clipboard` also deletes your history and settings.
+The cask is `stashapp` because Homebrew already has an unrelated `stash`.
+`brew uninstall --zap --cask stashapp` also deletes your history and settings.
 
 Or download `Stash-<version>.dmg` from [Releases][releases], open it and drag Stash to
 Applications.
@@ -204,7 +204,7 @@ everything that needs AppKit.
 ## Docs
 
 - [Design spec](docs/superpowers/specs/2026-07-28-clipboard-manager-design.md)
-- [Implementation plan](docs/superpowers/plans/2026-07-28-stash-clipboard-manager.md)
+- [Implementation plan](docs/superpowers/plans/2026-07-28-stashapp-manager.md)
 - [Changelog](CHANGELOG.md) — what changed in each version
 - [Audit](docs/audit-2026-08-05.md)
 

@@ -36,6 +36,9 @@ public enum ContentExtractor {
     /// Total pixels, about 400 MB decoded. Stops a tall-and-wide image that passes
     /// the per-side limit, such as 16384 × 16384.
     public static let maxImagePixelArea = 100_000_000
+    /// Frames per image. A Retina copy is 2 (1x and 2x); more than this is not a
+    /// clipboard image anyone meant to keep.
+    public static let maxImageFrames = 8
 
     private static let log = Logger(subsystem: "com.debsnil.stash", category: "extraction")
 
@@ -247,11 +250,15 @@ public enum ContentExtractor {
                   let sizes = frameSizes(of: source)
             else { continue }   // unreadable: try the next flavour, never decode it
 
-            let area = sizes.reduce(0) { $0 + $1.width * $1.height }
-            guard sizes.allSatisfy({ max($0.width, $0.height) <= maxImagePixelDimension }),
-                  area <= maxPixelArea
+            // Check each side before multiplying: header sizes are attacker-controlled, and
+            // two unchecked 32-bit sides overflow Int when multiplied, which traps. With
+            // sides capped and frames capped the area sum cannot overflow.
+            guard sizes.count <= maxImageFrames,
+                  sizes.allSatisfy({ $0.width > 0 && $0.height > 0
+                      && max($0.width, $0.height) <= maxImagePixelDimension }),
+                  sizes.reduce(0, { $0 + $1.width * $1.height }) <= maxPixelArea
             else {
-                log.notice("Skipping image of \(sizes.count) frame(s), \(area) pixels: over the size limit")
+                log.notice("Skipping image of \(sizes.count) frame(s): over the size limit")
                 return .imageTooLarge(byteCount: data.count)
             }
             return encodedImage(from: source, original: data, maxImageBytes: maxImageBytes)

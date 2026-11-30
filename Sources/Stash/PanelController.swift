@@ -35,13 +35,19 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         // Returns the event so normal dispatch continues and the context menu still
         // opens — the selection is simply already correct by the time it is built.
-        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { event in
-            MainActor.assumeIsolated { onRightClick() }
+        // Local monitors see events for every window in the app, Settings included,
+        // so both handlers act only on events addressed to the panel. Without this,
+        // Return, arrows and ⌘⌫ in the Settings window drove the hidden panel.
+        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, event.window === self.panel else { return }
+                onRightClick()
+            }
             return event
         }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard self != nil else { return event }
+            guard let self, MainActor.assumeIsolated({ event.window === self.panel }) else { return event }
 
             // ⌘, matches the standard Settings shortcut. The panel is non-activating,
             // so the app menu's own ⌘, never reaches it.

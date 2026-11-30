@@ -12,6 +12,9 @@ let package = Package(
     targets: [
         .target(name: "StashCore"),
         .executableTarget(name: "Stash", dependencies: ["StashCore"]),
+        // Fills a throwaway history for scripts/load.sh. Not shipped.
+        .executableTarget(name: "StashSeed", dependencies: ["StashCore"]),
         .testTarget(name: "StashCoreTests", dependencies: ["StashCore"]),
+        .testTarget(name: "StashTests", dependencies: ["Stash"]),
     ]
 )

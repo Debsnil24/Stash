@@ -15,6 +15,23 @@ struct HotkeyShortcut: Equatable, Sendable {
     static let optionCommandV = HotkeyShortcut(keyCode: UInt32(kVK_ANSI_V),
                                                modifiers: UInt32(cmdKey | optionKey))
 
+    init(keyCode: UInt32, modifiers: UInt32) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+    }
+
+    /// A recorded keystroke, or nil when it has no ⌘, ⌥ or ⌃. ⇧ alone is not
+    /// enough: a global ⇧V would swallow every capital V typed anywhere.
+    init?(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
+        guard !flags.intersection([.command, .option, .control]).isEmpty else { return nil }
+        var modifiers: UInt32 = 0
+        if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
+        if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+        if flags.contains(.option) { modifiers |= UInt32(optionKey) }
+        if flags.contains(.control) { modifiers |= UInt32(controlKey) }
+        self.init(keyCode: UInt32(keyCode), modifiers: modifiers)
+    }
+
     var displayString: String {
         var parts = ""
         if modifiers & UInt32(controlKey) != 0 { parts += "⌃" }

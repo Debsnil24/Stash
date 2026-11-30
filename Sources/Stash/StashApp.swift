@@ -50,9 +50,14 @@ struct StashApp: App {
             let model = try AppModel.live()
             model.startMonitoring()
             model.panel.setContent(PanelView(model: model))
-            model.registerHotkey()
             AppDelegate.model = model
-            model.checkForUpdatesIfEnabled()
+            if E2E.isEnabled {
+                // No global hotkey (it would take the user's shortcut) and no network.
+                E2E.install(model: model)
+            } else {
+                model.registerHotkey()
+                model.checkForUpdatesIfEnabled()
+            }
             _model = State(initialValue: model)
         } catch {
             _launchError = State(initialValue: "Stash could not start: \(error.localizedDescription)")

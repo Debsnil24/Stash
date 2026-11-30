@@ -39,7 +39,10 @@ final class AppModel {
     }
 
     static func live() throws -> AppModel {
-        let support = StashPaths.supportDirectory(base: try StashPaths.defaultBaseDirectory())
+        // Test isolation: the e2e and load scripts point this at a throwaway folder.
+        let support = try ProcessInfo.processInfo.environment["STASH_SUPPORT_DIR"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? StashPaths.supportDirectory(base: StashPaths.defaultBaseDirectory())
         let (store, outcome) = try StoreBootstrap.open(supportDirectory: support, now: Date())
         let settingsStore = SettingsStore(url: StashPaths.settingsURL(in: support))
 
@@ -365,6 +368,8 @@ final class AppModel {
         // The HUD, not `statusMessage`: the panel is already closed by now.
         PasteHUD.show("Accessibility is off, so the item was only copied — press ⌘V to paste it.")
 
+        // No system prompt or explainer alert in a test run: nobody is there to answer.
+        guard !E2E.isEnabled else { return }
         Paster.promptForTrust()
         guard !settingsStore.settings.hasShownAccessibilityExplainer else { return }
 
